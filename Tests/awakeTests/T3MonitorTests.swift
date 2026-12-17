@@ -85,11 +85,11 @@ struct T3MonitorTests {
     @Test func finishingAndFailedSessionsUseTheExistingOneMinuteGrace() {
         let now = 1_791_271_200.0
         let old = Lease(agent: "t3", sessionId: "working", pid: getpid(), project: "example", started: now - 5400, lastSeen: now - 5)
-        let ended = T3Monitor.changes(sessions: [], existing: [("t3-working", old)], now: now)
+        let ended = LocalTurns.changes(agent: "t3", sessions: [], existing: [("t3-working", old)], now: now)
         #expect(ended.count == 1)
         #expect(ended.first?.lease.endedAt == now)
-        let active = T3Monitor.Session(id: "working", project: "example", started: now - 5400, pid: getpid())
-        let renewed = T3Monitor.changes(sessions: [active], existing: [("t3-working", old)], now: now)
+        let active = LocalTurns.Session(id: "working", project: "example", started: now - 5400, pid: getpid())
+        let renewed = LocalTurns.changes(agent: "t3", sessions: [active], existing: [("t3-working", old)], now: now)
         #expect(renewed.first?.lease.started == now - 5400)
         #expect(renewed.first?.lease.lastSeen == now)
         #expect(renewed.first?.lease.endedAt == nil)

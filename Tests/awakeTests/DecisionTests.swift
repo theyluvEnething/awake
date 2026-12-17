@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import awake
 
@@ -14,13 +15,22 @@ private func agent(_ session: String, project: String = "toybox", lastSeen: Doub
 private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
                     battery: Battery? = Battery(level: 80, charging: false, external: false, temperature: 30),
                     thermal: Thermal = .nominal, guards: Guards = Guards(),
-                    modeBoot: String = "boot-1", base: Mode? = nil, release: Double? = nil,
+                    release: Double? = nil,
                     keepDisplayOn: Bool = false) -> Inputs {
-    Inputs(now: now, boot: "boot-1", mode: ModeState(mode: mode, base: base, boot: modeBoot), leases: leases,
+    Inputs(now: now, boot: "boot-1", mode: ModeState(mode: mode), leases: leases,
            battery: battery, thermal: thermal, guards: guards, releaseUntil: release, keepDisplayOn: keepDisplayOn)
 }
 
 @Suite struct Sessions {
+    @Test func workTurnsAreTrackedInAutomaticMode() throws {
+        let kind = try #require(LeaseKind(fileName: "work-id"))
+        let lease = Lease(agent: "work", started: now - 3600, lastSeen: now - 5)
+        let entry = LeaseEntry(name: "work-id", kind: kind, lease: lease, pidAlive: true)
+        #expect(Policy.decide(inputs(.auto, leases: [entry])).awake)
+        #expect(!Policy.decide(inputs(.off, leases: [entry])).awake)
+        #expect(Policy.activeAgents(inputs(.off, leases: [entry])) == ["work": 1])
+    }
+
     @Test func oneSessionFinishingWhileAnotherStillRuns() {
         let running = agent("a", project: "toybox", lastSeen: now - 30)
         let finished = agent("b", project: "redn", lastSeen: now - 400, endedAt: now - 200)
@@ -102,6 +112,26 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         #expect(!d.awake)
         #expect(d.expired.sorted() == ["for-x", "run-321"])
     }
+
+    @Test func menuQuitEndsOnlyTheQuickTimer() {
+        var quick = timer
+        quick.name = "for-quick-timer"
+        var i = inputs(.auto, leases: [quick, timer, run])
+        #expect(Policy.decide(i).holds.count == 3)
+        i.mode?.quitBoot = i.boot
+        let d = Policy.decide(i)
+        #expect(d.expired == ["for-quick-timer"])
+        #expect(Set(d.holds.map(\.name)) == ["for-x", "run-321"])
+    }
+
+    @Test func quickTimerExtendsItsExistingDeadlineAndCannotReviveAfterExpiry() throws {
+        let timer = try #require(QuickTimer.Action.start(30).applying(to: nil, now: now))
+        #expect(timer.until == now + 1800)
+        let longer = try #require(QuickTimer.Action.extend.applying(to: timer, now: now + 40))
+        #expect(longer.started == now && longer.until == now + 2700)
+        #expect(QuickTimer.Action.extend.applying(to: timer, now: now + 1800) == nil)
+        #expect(QuickTimer.Action.cancel.applying(to: longer, now: now + 50) == nil)
+    }
 }
 
 @Suite struct Guarding {
@@ -159,6 +189,22 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         #expect(Policy.decide(inputs(leases: working, battery: nil)).awake)
     }
 
+    @Test func missingSensorReadingDoesNotEndAnExistingSafetyPause() {
+        var i = inputs(.on, battery: Battery(level: 4, charging: false, external: false, temperature: 43),
+                       keepDisplayOn: true)
+        i.guards = Policy.decide(i).guards
+        i.battery = nil
+        let missing = Policy.decide(i)
+        #expect(!missing.awake && !missing.displayAwake)
+        i.guards = missing.guards
+        i.battery = Battery(level: 12, charging: true, external: true, temperature: nil)
+        let charging = Policy.decide(i)
+        #expect(!charging.awake && !charging.displayAwake)
+        i.guards = charging.guards
+        i.battery?.temperature = 35
+        #expect(Policy.decide(i).awake && Policy.decide(i).displayAwake)
+    }
+
     @Test func logoutReleasesEvenWhileHeld() {
         let d = Policy.decide(inputs(.on, release: now + 30))
         #expect(d.released)
@@ -213,17 +259,32 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         (80, false, 30.0, .serious, Guards(), true),
         (80, false, 30.0, .critical, Guards(), true),
     ] as [(Int, Bool, Double, Thermal, Guards, Bool)])
-    func displayIgnoresTheLidModeGuards(level: Int, charging: Bool, temperature: Double,
+    func displaySharesHeatButHasItsOwnBatteryLimit(level: Int, charging: Bool, temperature: Double,
                                           thermal: Thermal, guards: Guards, paused: Bool) {
         let battery = Battery(level: level, charging: charging, external: charging, temperature: temperature)
         let d = Policy.decide(inputs(.off, battery: battery, thermal: thermal, guards: guards, keepDisplayOn: true))
-        #expect(d.displayAwake)
+        let safe = temperature < (guards.heat ? 36 : 40) && thermal < .serious
+        #expect(d.displayAwake == safe)
         #expect(d.pause == nil)
         #expect(!d.awake, "the display option must not disable lid sleep")
         let lidHold = Policy.decide(inputs(.on, battery: battery, thermal: thermal, guards: guards, keepDisplayOn: true))
-        #expect(lidHold.displayAwake)
+        #expect(lidHold.displayAwake == safe)
         #expect((lidHold.pause != nil) == paused)
         #expect(lidHold.awake == !paused)
+    }
+
+    @Test func displayResumesAboveTenOrWhenActuallyCharging() {
+        var i = inputs(.on, keepDisplayOn: true)
+        for (level, charging, held) in [(6, false, true), (5, false, false), (3, false, false),
+                                        (10, false, false), (11, false, true), (4, false, false),
+                                        (4, true, true), (5, false, false)] {
+            i.battery = Battery(level: level, charging: charging, external: true, temperature: 30)
+            let d = Policy.decide(i)
+            #expect(d.keepDisplayOn)
+            #expect(d.displayAwake == held)
+            #expect(d.awake == charging)
+            i.guards = d.guards
+        }
     }
 
     @Test func logoutAlsoReleasesTheDisplay() {
@@ -252,16 +313,13 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 }
 
 @Suite struct Reboot {
-    @Test func onEndsAtRebootAndFallsBackToWhatItReplaced() {
-        let auto = Policy.decide(inputs(.on, modeBoot: "boot-0", base: .auto))
-        #expect(auto.mode == .auto)
-        #expect(!auto.awake)
-
-        let autoWithTurn = Policy.decide(inputs(.on, leases: [agent("a", lastSeen: now - 5)], modeBoot: "boot-0", base: .auto))
-        #expect(autoWithTurn.holds.map(\.name) == ["claude-a"])
-
-        #expect(Policy.decide(inputs(.on, modeBoot: "boot-0", base: .off)).mode == .off)
-        #expect(Policy.decide(inputs(.on, modeBoot: "boot-0")).mode == .off)
+    @Test func alwaysSurvivesReboot() throws {
+        var i = inputs(.off)
+        let legacy = Data(#"{"mode":"on","base":"auto","boot":"boot-0"}"#.utf8)
+        i.mode = try JSONDecoder().decode(ModeState.self, from: legacy)
+        #expect(Policy.decide(i).awake)
+        i.mode?.quitBoot = "boot-0"
+        #expect(Policy.decide(i).awake)
     }
 
     @Test func onHoldsWithinItsBoot() {
@@ -300,25 +358,29 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 }
 
 @Suite struct ModeSetting {
-    @Test(arguments: [
-        (from: ModeState(mode: .auto), set: Mode.on, want: ModeState(mode: .on, base: .auto, boot: "boot-1")),
-        (from: ModeState(mode: .off), set: .on, want: ModeState(mode: .on, base: .off, boot: "boot-1")),
-        (from: nil, set: .on, want: ModeState(mode: .on, base: .off, boot: "boot-1")),
-        (from: ModeState(mode: .on, base: .auto, boot: "boot-1"), set: .on,
-         want: ModeState(mode: .on, base: .auto, boot: "boot-1")),
-        (from: ModeState(mode: .on, base: .auto, boot: "boot-0"), set: .on,
-         want: ModeState(mode: .on, base: .auto, boot: "boot-1")),
-        (from: ModeState(mode: .on, base: .auto, boot: "boot-1"), set: .off, want: ModeState(mode: .off)),
-        (from: ModeState(mode: .off), set: .auto, want: ModeState(mode: .auto)),
-    ] as [(from: ModeState?, set: Mode, want: ModeState)])
-    func onRemembersWhatItReplacedAndItsBoot(from: ModeState?, set: Mode, want: ModeState) {
-        #expect(Policy.setting(set, from: from, boot: "boot-1") == want)
+    @Test func quitSuspendsSelectionsButExplicitCommandsStillWork() throws {
+        var i = inputs(.on, keepDisplayOn: true)
+        i.mode?.quitBoot = i.boot
+        let d = Policy.decide(i)
+        #expect(d.mode == .on && d.keepDisplayOn)
+        #expect(!d.awake && !d.displayAwake)
+        i.leases = [CommandsAndTimers().run]
+        #expect(Policy.decide(i).holds.map(\.kind) == [.command])
+        i.leases = []
+        i.mode?.quitBoot = nil
+        #expect(Policy.decide(i).awake && Policy.decide(i).displayAwake)
+    }
+
+    @Test func previousStatusKeepsItsGuardsAfterUpgrade() throws {
+        let data = Data(#"{"awake":false,"flag":false,"guards":{"heat":true,"battery":true}}"#.utf8)
+        let status = try JSONDecoder().decode(Status.self, from: data)
+        #expect(status.guards.heat && status.guards.battery)
     }
 }
 
 @Suite struct ReleaseWindow {
     @Test func endsWhenTheMacRestarts() {
-        var i = Inputs(now: 1_790_000_000, boot: "boot-1", mode: ModeState(mode: .on, base: .auto, boot: "boot-1"),
+        var i = Inputs(now: 1_790_000_000, boot: "boot-1", mode: ModeState(mode: .on),
                        leases: [], battery: nil, thermal: .nominal, guards: Guards(),
                        releaseUntil: 1_790_000_060, releaseBoot: "boot-0")
         #expect(Policy.decide(i).awake)

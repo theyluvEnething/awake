@@ -10,17 +10,17 @@ enum Format {
     static func mode(_ mode: Mode) -> String {
         switch mode {
         case .off: "Off"
-        case .auto: "Awake"
-        case .on: "Stay awake indefinitely"
+        case .auto: "While agents work"
+        case .on: "Always"
         }
     }
 
     /// What a mode does, under its toggle in Settings and in `awake help`.
     static func explain(_ mode: Mode) -> String {
         switch mode {
-        case .off: lidEffect(false)
-        case .auto: "keeps the Mac running with the lid closed while Claude, Codex or T3 Code works"
-        case .on: "even when nothing runs, until you turn it off, restart or log out"
+        case .off: "allow lid sleep unless a timer or command is running"
+        case .auto: "stay awake while Claude, Codex, T3 Code or Invariance Work runs a task"
+        case .on: "stay awake even with the lid closed, until you change modes"
         }
     }
 
@@ -54,12 +54,17 @@ enum Format {
         case .on:
             return mode(.on)
         case .agent(let agent):
-            return [agent == "t3" ? "T3 Code" : capitalized(agent), hold.detail, age].compactMap { $0 }.joined(separator: " · ")
+            let name = agent == "work" ? "Invariance Work" : agent == "t3" ? "T3 Code" : capitalized(agent)
+            return [name, hold.detail, age].compactMap { $0 }.joined(separator: " · ")
         case .command:
             return ["Command", hold.detail, age].compactMap { $0 }.joined(separator: " · ")
         case .timer:
-            return "Timer · \(Self.age((hold.until ?? now) - now)) left"
+            return "Timer · \(remaining((hold.until ?? now) - now)) left"
         }
+    }
+
+    static func remaining(_ seconds: Double) -> String {
+        age(seconds < 60 ? ceil(seconds) : ceil(seconds / 60) * 60)
     }
 
     // MARK: Power
@@ -81,14 +86,37 @@ enum Format {
     // MARK: Display
 
     /// Display sleep as Keep display on leaves it: off while Awake's assertion holds the display.
-    static func displaySleep(held: Bool, requested: Bool) -> String {
-        if held { return "Off: the screen stays on and unlocked, on battery too, until you turn Keep display on off, close the lid or quit Awake" }
+    static func displaySleep(held: Bool, requested: Bool, pause: Pause? = nil) -> String {
+        if held { return "Off: Keep display on is active" }
         guard requested else { return "On" }
+        if let pause { return "On: " + paused(pause) }
         return "On: Keep display on works while Awake's menu runs"
     }
 
-    /// Added to the menu's summary and tooltip while Keep display on holds the display.
-    static let displayStaysOn = "the screen stays on and unlocked, on battery too, until you turn Keep display on off, close the lid or quit Awake"
+    static func duration(_ minutes: Int) -> String {
+        minutes == 60 ? "1 hour" : minutes == 120 ? "2 hours" : "\(minutes) min"
+    }
+
+    static func clock(_ timestamp: Double) -> String {
+        Date(timeIntervalSince1970: timestamp).formatted(date: .omitted, time: .shortened)
+    }
+
+    static func lidStatus(_ s: Snapshot) -> String {
+        let d = s.decision
+        if d.released { return "Releasing holds" }
+        if let pause = d.pause { return paused(pause) }
+        if d.awake != s.flag { return s.flag ? "Restoring lid sleep" : "Applying wake settings" }
+        if !s.flag { return d.mode == .auto ? "Waiting for agents" : "Normal lid sleep" }
+        if d.mode == .on { return "Always awake" }
+        if let end = d.quickTimer?.until { return "Timer until " + clock(end) }
+        if d.holds.count == 1, let first = d.holds.first {
+            return hold(first, now: s.inputs.now)
+        }
+        if d.holds.allSatisfy({ if case .agent = $0.kind { true } else { false } }) {
+            return "\(d.holds.count) agent turns"
+        }
+        return "\(d.holds.count) wake requests"
+    }
 
     static func thermal(_ t: Thermal) -> String {
         switch t {
@@ -120,6 +148,8 @@ enum Format {
     /// "battery at 18 %", "battery at 40.2 °C", "thermal state high".
     static func pause(_ pause: Pause) -> String {
         switch pause {
+        case .lidClosed: "lid closed"
+        case .sensorUnavailable: "waiting for a safe battery reading"
         case .battery(let level): "battery at \(level) %"
         case .heat(let t): "battery at \(degrees(t))"
         case .thermal(let t): thermalState(t)
@@ -129,13 +159,14 @@ enum Format {
     static func paused(_ pause: Pause) -> String { "Paused: \(Self.pause(pause))" }
 
     /// When the guards pause, under the power rows in Settings.
-    static let guards = "Awake lets the Mac sleep at \(Policy.lowBattery) % battery unless it's charging, at "
-        + "\(Int(Policy.hot)) °C battery temperature and when the thermal state is "
-        + "\(thermal(.serious).lowercased()) or \(thermal(.critical).lowercased())."
+    static let guards = "When not charging, lid protection pauses at \(Policy.lowBattery)% and resumes above \(Policy.batteryResume)%. "
+        + "The display pauses at \(Policy.displayLow)% and resumes above \(Policy.displayResume)%. Charging clears both battery limits. "
+        + "Both pause at \(Int(Policy.hot)) °C until below \(Int(Policy.coolResume)) °C, or while thermal pressure is high or critical. "
+        + "With the lid closed on battery, Awake temporarily uses Low Power Mode."
 
     // MARK: Setup
 
-    static let setupPurpose = "Keeps your Mac running with the lid closed while Claude Code, Codex or T3 Code works."
+    static let setupPurpose = "Keeps your Mac running with the lid closed while Claude Code, Codex, T3 Code or Invariance Work runs a task."
     static let setupLocation = "Move Awake.app to /Applications, then open it there. Hooks and the command line "
         + "use /Applications/Awake.app, and macOS registers its helper and login items at that location. "
         + "Setup cannot run from Downloads, a disk image or App Translocation."

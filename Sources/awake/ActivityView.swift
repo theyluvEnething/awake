@@ -24,7 +24,7 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Activity").font(.system(size: expanded ? 20 : 15, weight: .semibold))
                 Spacer()
@@ -39,7 +39,7 @@ struct ActivityView: View {
                     ?? (samples.isEmpty ? "History starts when Awake is running." : "No sample at this time."))
                 Spacer()
                 if let selected {
-                    Text(selected.awake ? "Lid sleep off" : "Lid sleep on")
+                    Text(selected.awake ? "Kept awake" : "Lid sleep allowed")
                 }
             }
             .font(.system(size: 11))
@@ -47,7 +47,7 @@ struct ActivityView: View {
 
             Panel {
                 AgentChart(samples: samples, selected: selected, selectedTime: selectedTime, range: range, now: now,
-                           expanded: expanded, t3: model.t3.summary, t3Problem: model.t3.problem,
+                           expanded: expanded, t3: model.t3, work: model.work,
                            select: { selectedTime = $0 })
                     .equatable()
                 ForEach(ActivityMetric.allCases) { metric in
@@ -121,14 +121,14 @@ private struct MetricChart: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(metric.rawValue).font(.system(size: 12, weight: .medium))
+                if expanded, let minimum = values.min(), let maximum = values.max() {
+                    Text("Min \(valueText(minimum))   Max \(valueText(maximum))")
+                        .font(.system(size: 11)).foregroundStyle(Palette.secondaryInk)
+                }
                 Spacer()
                 Text(valueText(selected.flatMap(metric.value))).font(.system(size: 13, weight: .medium)).monospacedDigit()
             }
-            chart.frame(height: expanded ? 130 : 86)
-            if expanded, let minimum = values.min(), let maximum = values.max() {
-                Text("Min \(valueText(minimum))   Max \(valueText(maximum))")
-                    .font(.system(size: 11)).foregroundStyle(Palette.secondaryInk)
-            }
+            chart.frame(height: expanded ? 90 : 68)
         }
     }
 
@@ -197,13 +197,13 @@ private struct AgentChart: View, Equatable {
     let range: ActivityRange
     let now: Double
     let expanded: Bool
-    let t3: String
-    let t3Problem: String?
+    let t3: LocalTurns.State
+    let work: LocalTurns.State
     let select: (Date?) -> Void
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.selected == b.selected && a.selectedTime == b.selectedTime && a.range == b.range && a.now == b.now
-            && a.expanded == b.expanded && a.t3 == b.t3 && a.t3Problem == b.t3Problem && a.samples == b.samples
+            && a.expanded == b.expanded && a.t3 == b.t3 && a.work == b.work && a.samples == b.samples
     }
 
     private struct Segment: Identifiable {
@@ -246,16 +246,16 @@ private struct AgentChart: View, Equatable {
             }
             .font(.system(size: 11))
             .foregroundStyle(Palette.secondaryInk)
-            chart(segments(bars), top: top).frame(height: expanded ? 110 : 70)
+            chart(segments(bars), top: top).frame(height: expanded ? 92 : 66)
             HStack {
-                Text("T3 Code")
+                Text("T3 Code · " + t3.summary)
                 Spacer()
-                Text(t3)
+                Text("Invariance Work · " + work.summary)
             }
             .font(.system(size: 11))
             .foregroundStyle(Palette.secondaryInk)
-            if let t3Problem {
-                Text(t3Problem).font(.system(size: 11)).foregroundStyle(.orange)
+            ForEach([t3.problem, work.problem].compactMap { $0 }, id: \.self) { problem in
+                Text(problem).font(.system(size: 11)).foregroundStyle(.orange)
             }
         }
     }

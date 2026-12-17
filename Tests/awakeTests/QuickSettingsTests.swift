@@ -37,49 +37,40 @@ import Testing
         }
     }
 
-    @Test func maintenanceActionsAreOnlyAvailableThroughSettings() throws {
+    @Test func oneModeIsSelectedAndDisplayPreferenceSurvivesClosure() throws {
         let app = MenuApp()
-        let items = app.menuItems(mode: .auto, keepDisplayOn: false).filter { !$0.isSeparatorItem }
-        #expect(items.map(\.title) == ["Awake", "Stay awake indefinitely", "Keep display on", "Settings…", "Quit Awake"])
-        try #require(items.count == 5)
-        for item in items {
-            #expect(item.target === app)
-            #expect(app.responds(to: try #require(item.action)))
-        }
-        #expect(items[3].keyEquivalent == ",")
-        #expect(items[4].keyEquivalent == "q")
-    }
-
-    @Test func theCupMenuDisplaysIndependentLidAndDisplayPreferences() throws {
-        let app = MenuApp()
-        for mode in [Mode.off, .auto, .on] {
+        for mode in Mode.allCases {
             for displayOn in [true, false] {
-                let items = app.quickSettingItems(mode: mode, keepDisplayOn: displayOn)
-                #expect(items.map(\.title) == (mode == .off
-                    ? ["Awake", "Keep display on"]
-                    : ["Awake", "Stay awake indefinitely", "Keep display on"]))
-                #expect(items[0].state == (mode == .off ? .off : .on))
-                if mode != .off {
-                    #expect(items[1].state == (mode == .on ? .on : .off))
-                    #expect(items[1].indentationLevel == 1)
-                    #expect(items[1].isEnabled)
-                    #expect(items[1].image != nil)
-                    #expect(items[1].target === app)
-                    #expect(app.responds(to: try #require(items[1].action)))
+                let items = app.menuItems(Decision(mode: mode, keepDisplayOn: displayOn,
+                                                   displayPause: displayOn ? .lidClosed : nil))
+                let choices = items.filter { ["Off", "While agents work", "Always"].contains($0.title) }
+                #expect(choices.map(\.title) == ["Off", "While agents work", "Always"])
+                #expect(choices.filter { $0.state == .on }.map(\.title) == [Format.mode(mode)])
+                for item in choices {
+                    #expect(item.isEnabled && item.indentationLevel == 0)
+                    #expect(item.target === app && app.responds(to: item.action))
                 }
-                let display = try #require(items.last)
+                let display = try #require(items.first { $0.title == "Keep display on" })
                 #expect(display.state == (displayOn ? .on : .off))
-                #expect(display.target === app)
-                let action = try #require(display.action)
-                #expect(app.responds(to: action))
-                let closed = app.quickSettingItems(mode: mode, keepDisplayOn: displayOn, lidClosed: true)
-                #expect(closed.last?.state == .off)
-                #expect(closed.last?.isEnabled == false)
-                #expect(closed[0].state == items[0].state)
-                let reopened = app.quickSettingItems(mode: mode, keepDisplayOn: false, lidClosed: false)
-                #expect(reopened.last?.state == .off)
-                #expect(reopened.last?.isEnabled == true)
+                #expect(display.isEnabled)
+                #expect(display.target === app && app.responds(to: display.action))
+                if displayOn { #expect(display.subtitle?.contains("lid closed") == true) }
             }
         }
+    }
+
+    @Test func timerAndActivityAreReachableWithoutOpeningSettings() throws {
+        let app = MenuApp()
+        let items = app.menuItems(Decision(mode: .auto))
+        let timer = try #require(items.first { $0.submenu != nil })
+        let durations = try #require(timer.submenu?.items)
+        #expect(durations.map(\.tag) == [30, 60, 120])
+        for item in durations {
+            #expect(item.target === app && app.responds(to: item.action))
+        }
+        #expect(items.contains { $0.title == "Activity…" && $0.target === app })
+        #expect(items.contains { $0.title == "Settings…" && $0.keyEquivalent == "," })
+        #expect(items.contains { $0.title == "Quit Awake" && $0.keyEquivalent == "q" })
+        #expect(!items.contains { $0.title.contains("Uninstall") })
     }
 }

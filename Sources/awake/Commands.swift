@@ -114,10 +114,12 @@ enum Commands {
             ("Mode", Format.mode(d.mode)),
             ("Lid sleep", "\(Format.lidSleep(s.flag)): \(Format.lidEffect(s.flag))"),
             ("Lid", s.lidClosed ? "Closed" : "Open"),
-            ("Display sleep", Format.displaySleep(held: DisplaySleep.held(), requested: d.keepDisplayOn)),
+            ("Display sleep", Format.displaySleep(held: DisplaySleep.held(), requested: d.keepDisplayOn, pause: d.displayPause)),
         ]
         let holds = d.holds.map { Format.hold($0, now: s.inputs.now) }
+        if d.menuQuit { rows.append(("Menu", "Quit, reopen Awake to resume your preferences")) }
         rows.append(("T3 Code", T3Monitor.read().summary))
+        rows.append(("Invariance Work", WorkMonitor.read().summary))
         for (i, hold) in (holds.isEmpty ? ["None"] : holds).enumerated() {
             rows.append((i == 0 ? "Holds" : "", hold))
         }
@@ -130,7 +132,7 @@ enum Commands {
         rows.append(("Thermal state", Format.thermal(s.inputs.thermal)))
         rows.append(("Low Power", Format.lowPower(setByAwake: s.savedEnergy != nil)))
         for (key, value) in rows {
-            print(key.padding(toLength: 15, withPad: " ", startingAt: 0) + value)
+            print(key.padding(toLength: 17, withPad: " ", startingAt: 0) + value)
         }
         return 0
     }

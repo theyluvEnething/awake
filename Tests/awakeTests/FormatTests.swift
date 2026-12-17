@@ -18,16 +18,19 @@ private let now = 1_790_000_000.0
         (Hold(kind: .agent("codex"), name: "codex-1", detail: "redn", since: now - 180, finishing: true),
          "Codex · redn · finishing"),
         (Hold(kind: .agent("claude"), name: "claude-2", since: now - 30), "Claude · 30 s"),
+        (Hold(kind: .agent("work"), name: "work-a", since: now - 30), "Invariance Work · 30 s"),
         (Hold(kind: .command, name: "run-1", detail: "make", since: now - 40), "Command · make · 40 s"),
         (Hold(kind: .timer, name: "for-1", since: now - 60, until: now + 4320), "Timer · 1 h 12 min left"),
-        (Hold(kind: .on, name: "on"), "Stay awake indefinitely"),
+        (Hold(kind: .timer, name: "for-2", since: now, until: now + 1799.8), "Timer · 30 min left"),
+        (Hold(kind: .timer, name: "for-3", since: now, until: now + 0.4), "Timer · 1 s left"),
+        (Hold(kind: .on, name: "on"), "Always"),
     ] as [(Hold, String)])
     func holdLabels(hold: Hold, text: String) {
         #expect(Format.hold(hold, now: now) == text)
     }
 
     @Test(arguments: [
-        (true, true, "Off: the screen stays on and unlocked, on battery too, until you turn Keep display on off, close the lid or quit Awake"),
+        (true, true, "Off: Keep display on is active"),
         (false, false, "On"),
         (false, true, "On: Keep display on works while Awake's menu runs"),
     ] as [(Bool, Bool, String)])

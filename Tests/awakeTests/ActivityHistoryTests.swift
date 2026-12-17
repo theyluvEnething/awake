@@ -115,14 +115,15 @@ struct ActivityHistoryTests {
             return s
         }
         let samples = [agents(0, [:]), agents(60, ["claude": 2]), agents(120, ["claude": 1, "codex": 1]),
-                       agents(180, nil), agents(240, ["t3": 1])]
+                       agents(180, nil), agents(240, ["t3": 1, "work": 2])]
         let minutes = AgentBar.bars(samples, bucket: ActivityRange.hour.bucket)
         #expect(minutes.map(\.start) == [0, 60, 120, 240])
-        #expect(minutes.map(\.total) == [0, 2, 2, 1])
+        #expect(minutes.map(\.total) == [0, 2, 2, 3])
         #expect(minutes.allSatisfy { $0.end - $0.start == 60 })
         let wide = AgentBar.bars(samples, bucket: 300)
         #expect(wide.count == 1)
-        #expect(wide[0].counts == [.claude: 2, .codex: 1, .t3: 1])
+        #expect(wide[0].total == 6)
+        #expect(wide[0].counts == [.claude: 2, .codex: 1, .t3: 1, .work: 2])
     }
 
     @Test func oldSamplesWithoutAgentCountsStillLoad() throws {

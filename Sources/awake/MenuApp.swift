@@ -25,7 +25,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private var reconcileTask: Task<Void, Never>?
     /// When the activity history in `model.samples` was written.
     private var historyStamp: Double?
-    /// Only the windows show the history and `model.t3`, so they are read only while one is open.
+    /// Only visible windows need history and agent details.
     private var wantsHistory: Bool { window != nil || activityWindow != nil }
     private struct Shown: Equatable { var mode: Mode, warning: Bool, display: Bool }
     private var shown: Shown?
@@ -35,10 +35,10 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private var reconcilePending = false
     private var retryHelperPending = false
     private var uninstalling = false
-    private var restartingForUpdate = false
     private var stateWatch: DispatchSourceFileSystemObject?
     private var refreshTimer: Timer?
-    private var t3Timer: Timer?
+    private var quickDeadline: Timer?
+    private var agentTimer: Timer?
     private var refreshPending = false
     private var disagreeSince: Double?
     private var lidPort: IONotificationPortRef?
@@ -66,7 +66,13 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if paths.atRequiredLocation { Store.removeRetiredDisplayPreference() }
+        if paths.atRequiredLocation {
+            _ = Store.withLock {
+                Store.removeRetiredDisplayPreference()
+                Store.setMenuQuit(false)
+                Store.clearRelease()
+            }
+        }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -83,16 +89,14 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             }
         }
         refreshTimer?.tolerance = 10
-        // Only while T3's server runs: a stopped server's leases end on the 30-second reconcile, since
-        // their pid no longer matches the server.
-        t3Timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        agentTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                if T3Monitor.server() != nil {
+                if T3Monitor.server() != nil || WorkMonitor.process() != nil {
                     self?.reconcileInBackground()
                 }
             }
         }
-        t3Timer?.tolerance = 1
+        agentTimer?.tolerance = 1
         refresh()
         reconcileInBackground()
         if paths.atRequiredLocation { updates.start() }
@@ -108,18 +112,15 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if paths.atRequiredLocation && !uninstalling && !restartingForUpdate { Store.setKeepDisplayOn(false) }
         display.end()
     }
 
-    // Updating preserves the user's switches. An ordinary Quit ends the holds as before.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !uninstalling else { return .terminateNow }
-        restartingForUpdate = updates.restartRequested
+        let restartingForUpdate = updates.restartRequested
         endDisplay(restartingForUpdate ? "restarting to update" : "Awake quit")
         if !restartingForUpdate {
-            if paths.atRequiredLocation { Store.setKeepDisplayOn(false) }
-            change { Store.setMode(.off) }
+            change { Store.setMenuQuit(true) }
         }
         return .terminateNow
     }
@@ -132,10 +133,11 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         let s = refresh()
         menu.removeAllItems()
 
-        let header = NSMenuItem(title: "Awake", action: nil, keyEquivalent: "")
-        header.image = Glyph.menu(mode: s.decision.mode)
-        header.subtitle = summary(s)
-        header.isEnabled = false
+        let header = NSMenuItem()
+        let details = NSHostingView(rootView: MenuStatus(mode: s.decision.mode, text: summary(s),
+                                                        paused: s.decision.pause != nil || warning(s) != nil))
+        details.setFrameSize(details.fittingSize)
+        header.view = details
         menu.addItem(header)
         menu.addItem(.separator())
 
@@ -149,15 +151,50 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         if !Setup.snapshot(paths: paths).complete {
             menu.addItem(menuItem("Finish Setup…", "wrench.and.screwdriver", #selector(openSetup)))
         }
-        menuItems(mode: s.decision.mode, keepDisplayOn: s.inputs.keepDisplayOn, lidClosed: s.lidClosed).forEach(menu.addItem)
+        menuItems(s.decision).forEach(menu.addItem)
     }
 
-    func menuItems(mode: Mode, keepDisplayOn: Bool, lidClosed: Bool = false) -> [NSMenuItem] {
+    func menuItems(_ decision: Decision) -> [NSMenuItem] {
+        var items = Mode.allCases.map { mode in
+            let symbol = switch mode {
+            case .off: "moon"
+            case .auto: "terminal"
+            case .on: "infinity"
+            }
+            let item = menuItem(Format.mode(mode), symbol, #selector(selectMode(_:)))
+            item.representedObject = mode.rawValue
+            item.state = decision.mode == mode ? .on : .off
+            return item
+        }
+        let display = menuItem("Keep display on", "display", #selector(toggleKeepDisplayOn))
+        display.state = decision.keepDisplayOn ? .on : .off
+        display.subtitle = decision.displayPause.map(Format.paused)
+        items += [.separator(), display]
+
+        if let end = decision.quickTimer?.until {
+            let extend = menuItem("Add 15 minutes", "plus.circle", #selector(extendTimer))
+            if decision.mode == .on || decision.pause != nil { extend.subtitle = "Timer ends at " + Format.clock(end) }
+            items += [extend, menuItem("End timer", "stop.circle", #selector(cancelTimer))]
+        } else if decision.mode != .on {
+            let timer = NSMenuItem(title: "Keep awake for", action: nil, keyEquivalent: "")
+            timer.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
+            let choices = NSMenu()
+            for minutes in QuickTimer.presets {
+                let choice = menuItem(Format.duration(minutes), "clock", #selector(startTimer(_:)))
+                choice.tag = minutes
+                choices.addItem(choice)
+            }
+            timer.submenu = choices
+            items.append(timer)
+        }
+
+        let activity = menuItem("Activity…", "chart.xyaxis.line", #selector(openActivity))
+        activity.keyEquivalent = "l"
         let settings = menuItem("Settings…", "gear", #selector(openSettings))
         settings.keyEquivalent = ","
         let quit = menuItem("Quit Awake", "xmark.rectangle", #selector(quit))
         quit.keyEquivalent = "q"
-        return quickSettingItems(mode: mode, keepDisplayOn: keepDisplayOn, lidClosed: lidClosed) + [.separator(), settings, quit]
+        return items + [.separator(), activity, settings, .separator(), quit]
     }
 
     private func menuItem(_ title: String, _ symbol: String, _ action: Selector) -> NSMenuItem {
@@ -167,46 +204,32 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         return item
     }
 
-    func quickSettingItems(mode: Mode, keepDisplayOn: Bool, lidClosed: Bool = false) -> [NSMenuItem] {
-        let awake = menuItem(Format.mode(.auto), "sun.max", #selector(toggleAwake))
-        awake.state = mode == .off ? .off : .on
-        var items = [awake]
-        if mode != .off {
-            let indefinitely = menuItem(Format.mode(.on), "infinity", #selector(toggleIndefinitely))
-            indefinitely.state = mode == .on ? .on : .off
-            indefinitely.indentationLevel = 1
-            items.append(indefinitely)
-        }
-        let display = menuItem("Keep display on", "display", #selector(toggleKeepDisplayOn))
-        display.state = keepDisplayOn && !lidClosed ? .on : .off
-        display.isEnabled = !lidClosed
-        return items + [display]
-    }
-
-    @objc private func toggleAwake() {
-        setAwake(Snapshot.take().decision.mode == .off)
-    }
-
-    @objc private func toggleIndefinitely() {
-        setIndefinitely(Snapshot.take().decision.mode != .on)
+    @objc private func selectMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = Mode(rawValue: raw) else { return }
+        setMode(mode)
     }
 
     @objc private func toggleKeepDisplayOn() { setKeepDisplayOn(!Store.keepDisplayOn()) }
+    @objc private func startTimer(_ sender: NSMenuItem) { changeTimer(.start(sender.tag)) }
+    @objc private func extendTimer() { changeTimer(.extend) }
+    @objc private func cancelTimer() { changeTimer(.cancel) }
 
-    func setAwake(_ on: Bool) {
-        change { Store.setMode(on ? .auto : .off) }
-    }
+    private func setMode(_ mode: Mode) { change { Store.setMode(mode) } }
 
-    func setIndefinitely(_ on: Bool) {
+    private func changeTimer(_ action: QuickTimer.Action) {
         change {
-            guard Snapshot.take().decision.mode != .off else { return }
-            on ? Store.setMode(.on) : Store.endOn()
+            let name = QuickTimer.name
+            if let timer = action.applying(to: Store.lease(name), now: Date().timeIntervalSince1970) {
+                Store.setLease(name, timer)
+            } else {
+                Store.removeLease(name)
+            }
         }
     }
 
     func setKeepDisplayOn(_ on: Bool) {
         guard !uninstalling && paths.atRequiredLocation else { return }
-        Store.setKeepDisplayOn(on && !System.rootDomain().lidClosed)
+        Store.setKeepDisplayOn(on)
         refresh()
         reconcileInBackground()
     }
@@ -219,8 +242,8 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         if setupModel != nil { window?.close() }
         if window == nil {
-            let view = SettingsView(model: model, updates: updates, setAwake: { [weak self] in self?.setAwake($0) },
-                                    setIndefinitely: { [weak self] in self?.setIndefinitely($0) },
+            let view = SettingsView(model: model, updates: updates, setMode: { [weak self] in self?.setMode($0) },
+                                    changeTimer: { [weak self] in self?.changeTimer($0) },
                                     setKeepDisplayOn: { [weak self] in self?.setKeepDisplayOn($0) },
                                     setHideCovered: { [weak self] in self?.setHideCovered($0) },
                                     openActivity: { [weak self] in self?.openActivity() },
@@ -308,8 +331,8 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
     }
 
-    private func openActivity() {
-        guard !uninstalling else { return }
+    @objc private func openActivity() {
+        guard !uninstalling, paths.atRequiredLocation else { return }
         if activityWindow == nil {
             activityWindow = makeWindow(ScrollView {
                 ActivityView(model: model, expanded: true).padding(24)
@@ -540,6 +563,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         let s = Snapshot.take()
         if model.visible { model.snapshot = s }
         updateDisplay(s)
+        scheduleDeadline(s.decision.quickTimer?.until)
         let warning = warning(s)
         // Setting the image redraws the system menu bar, so only on a change.
         let glyph = Shown(mode: s.decision.mode, warning: warning != nil, display: display.active)
@@ -552,8 +576,20 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         return s
     }
 
+    private func scheduleDeadline(_ end: Double?) {
+        let date = end.map(Date.init(timeIntervalSince1970:))
+        guard quickDeadline?.fireDate != date else { return }
+        quickDeadline?.invalidate()
+        quickDeadline = nil
+        guard let date else { return }
+        let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconcileInBackground() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        quickDeadline = timer
+    }
+
     private func updateDisplay(_ s: Snapshot) {
-        if s.lidClosed && Store.keepDisplayOn() { Store.setKeepDisplayOn(false) }
         let was = display.active
         display.update(paths.atRequiredLocation && !uninstalling && s.decision.displayAwake)
         // Every assignment redraws the windows, so only on a change.
@@ -566,7 +602,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private func logDisplay(_ s: Snapshot) {
         let d = s.decision
         let reason = s.lidClosed ? "lid closed" : !d.keepDisplayOn ? "Keep display on turned off"
-            : d.released ? "logging out" : "Awake released it"
+            : d.released ? "logging out" : d.displayPause.map(Format.pause) ?? "Awake released it"
         log((display.active ? "display sleep off  Keep display on" : "display sleep on   " + reason)
             + (s.inputs.battery.map { "  (" + Format.battery($0) + ")" } ?? ""))
     }
@@ -584,18 +620,9 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 
     private func summary(_ s: Snapshot) -> String {
         if let warning = warning(s) { return warning }
-        let lid = lidSummary(s)
-        return display.active ? lid + "; " + Format.displayStaysOn : lid
-    }
-
-    private func lidSummary(_ s: Snapshot) -> String {
-        let d = s.decision
-        if s.flag, let first = d.holds.first {
-            return Format.hold(first, now: s.inputs.now) + (d.holds.count > 1 ? " +\(d.holds.count - 1)" : "")
-        }
-        if d.released { return "Going to sleep" }
-        if let pause = d.pause { return Format.paused(pause) }
-        return Format.capitalized(Format.lidEffect(s.flag))
+        let lid = Format.lidStatus(s)
+        if display.active && !s.flag && s.decision.mode == .off && s.decision.pause == nil { return "Display stays on" }
+        return display.active ? lid + " · Display on" : lid
     }
 
     /// The helper is unavailable, or the flag has differed from awake's decision for a few seconds.
@@ -609,7 +636,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         guard let since = disagreeSince else {
             disagreeSince = s.inputs.now
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                MainActor.assumeIsolated { self?.refresh() }
+                MainActor.assumeIsolated { _ = self?.refresh() }
             }
             return nil
         }
@@ -635,7 +662,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
                     status = Reconcile.run()
                 }
                 return (status, wantsHistory ? ActivityHistory.loadIfChanged(since: historyStamp) : nil,
-                        wantsHistory ? T3Monitor.read() : nil)
+                        wantsHistory ? T3Monitor.read() : nil, wantsHistory ? WorkMonitor.read() : nil)
             }.value
             guard let self else { return }
             reconcileTask = nil
@@ -645,6 +672,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
                 model.samples = history.samples
             }
             if let t3 = result.2, t3 != model.t3 { model.t3 = t3 }
+            if let work = result.3, work != model.work { model.work = work }
             refresh()
             if reconcilePending {
                 let retry = retryHelperPending
@@ -708,14 +736,14 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
                 guard message == clamshellStateChange, let context else { return }
                 let app = Unmanaged<MenuApp>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
-                    // Use the event's state so even a quick close/open clears the preference before sleep.
+                    // Drop the assertion immediately, even if the registry still reports an open lid.
                     if UInt(bitPattern: argument) & UInt(kClamshellStateBit) != 0 {
                         let held = app.display.active
-                        Store.setKeepDisplayOn(false)
                         app.display.update(false)
                         if held && !app.display.active { app.log("display sleep on   lid closed") }
+                    } else {
+                        app.refresh()
                     }
-                    app.refresh()
                     app.reconcileInBackground()
                 }
             }, context, &lidNotifier)
@@ -736,18 +764,39 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     /// Logout, restart or shutdown: indefinite lid and display holds end, lid sleep comes back on
     /// and so does the energy mode.
     private func loggingOut() {
-        if paths.atRequiredLocation { Store.setKeepDisplayOn(false) }
         endDisplay("logging out")
         guard !uninstalling && paths.atRequiredLocation else { return }
         _ = Store.withLock(timeout: 2) {
-            Store.endOn()
             Store.release(until: Date().timeIntervalSince1970 + 120)
             return Reconcile.run(locked: true, sleepAfterRelease: false)
         }
     }
 }
 
-/// The selected mode: outline for Off, filled for Awake, steaming for Stay awake indefinitely.
+private struct MenuStatus: View {
+    let mode: Mode
+    let text: String
+    let paused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: Glyph.menu(mode: mode))
+                .foregroundStyle(paused ? Color.orange : Color.accentColor)
+                .frame(width: 32, height: 32)
+                .background((paused ? Color.orange : Color.accentColor).opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep Mac awake").font(.system(size: 13, weight: .semibold))
+                Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(width: 234, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The selected mode: outline for Off, filled for While agents work, steaming for Always.
 /// Actual sleep state remains in the tooltip; helper and power-setting problems add a warning badge,
 /// and a dot at the top left shows that Keep display on holds the display, in any mode.
 @MainActor

@@ -1,0 +1,48 @@
+import Foundation
+import SQLite3
+import Testing
+@testable import awake
+
+struct WorkMonitorTests {
+    @Test func onlyCurrentPrimaryWorkTurnsRenewThenEnterGrace() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "awake-work-\(UUID())")
+        let account = base.appending(path: "account")
+        try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        var db: OpaquePointer?
+        try #require(sqlite3_open(account.appending(path: "work.db").path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let schema = """
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE segments(thread_id TEXT PRIMARY KEY, parent_thread_id TEXT);
+            INSERT INTO segments VALUES('main',NULL),('child','main');
+            CREATE TABLE turns(work_id TEXT PRIMARY KEY, thread_id TEXT, started_at TEXT, finished_at TEXT, outcome TEXT);
+            INSERT INTO turns VALUES
+                ('current','main','2026-01-01T00:01:00.123456+00:00',NULL,'inProgress'),
+                ('old','main','2025-12-31T23:59:59Z',NULL,'inProgress'),
+                ('done','main','2026-01-01T00:02:00Z','2026-01-01T00:02:15Z','completed'),
+                ('bad','main','2026-01-01T00:02:00Z',NULL,'failed'),
+                ('child','child','2026-01-01T00:02:00Z',NULL,'inProgress');
+            """
+        try #require(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK)
+        let process = Proc.Info(pid: 123, ppid: 1, name: "work", started: 1_767_225_600)
+        let now = process.started + 3600
+        #expect(WorkMonitor.read(base: base, process: nil).sessions.isEmpty)
+        let state = WorkMonitor.read(base: base, process: process)
+        #expect(state.problem == nil)
+        #expect(state.sessions.map(\.id) == ["current"])
+        let edits = LocalTurns.changes(agent: "work", sessions: state.sessions, existing: [], now: now)
+        let active = try #require(edits.first)
+        #expect(active.name == "work-current")
+        #expect(active.lease.lastSeen == now && active.lease.started < now - 3500)
+        try #require(sqlite3_exec(db, "UPDATE turns SET finished_at='2026-01-01T01:00:01Z'", nil, nil, nil) == SQLITE_OK)
+        let done = WorkMonitor.read(base: base, process: process)
+        #expect(done.sessions.isEmpty)
+        let changes = LocalTurns.changes(agent: "work", sessions: done.sessions,
+                                          existing: [active, ("t3-other", active.lease)], now: now + 5)
+        #expect(changes.map(\.name) == ["work-current"])
+        #expect(changes.first?.lease.endedAt == now + 5)
+        try #require(sqlite3_exec(db, "DROP TABLE segments", nil, nil, nil) == SQLITE_OK)
+        #expect(WorkMonitor.read(base: base, process: process).problem != nil)
+    }
+}

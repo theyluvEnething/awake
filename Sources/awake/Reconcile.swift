@@ -18,7 +18,7 @@ struct Snapshot: Sendable {
         let inputs = Inputs(now: Date().timeIntervalSince1970, boot: System.bootSession(), mode: Store.mode(),
                             leases: leaseEntries(), battery: System.battery(), thermal: System.thermal(),
                             guards: status?.guards ?? Guards(), releaseUntil: release?.until,
-                            releaseBoot: release?.boot, keepDisplayOn: Store.keepDisplayOn() && !root.lidClosed)
+                            releaseBoot: release?.boot, keepDisplayOn: Store.keepDisplayOn(), lidClosed: root.lidClosed)
         return Snapshot(inputs: inputs, decision: Policy.decide(inputs), flag: root.sleepDisabled,
                         lidClosed: root.lidClosed, status: status, savedEnergy: Store.savedEnergy())
     }
@@ -38,6 +38,7 @@ struct Snapshot: Sendable {
         switch kind {
         case .agent:
             if lease.agent == "t3" { return T3Monitor.server()?.pid == pid }
+            if lease.agent == "work" { return process.name == "work" && process.started <= lease.started }
             return process.name == lease.agent
         case .run: return abs(process.started - lease.started) < 2
         case .timer: return true
@@ -57,7 +58,7 @@ enum Reconcile {
     }
 
     private static func apply(sleepAfterRelease: Bool) -> Status {
-        T3Monitor.synchronize(now: Date().timeIntervalSince1970)
+        LocalTurns.synchronize(now: Date().timeIntervalSince1970)
         // Hooks only queue their events, so every lease changes here, under the lock.
         for (file, event) in Store.queuedEvents() {
             let old = Store.lease(event.lease)
@@ -67,7 +68,6 @@ enum Reconcile {
         }
 
         let s = Snapshot.take()
-        if s.lidClosed && Store.keepDisplayOn() { Store.setKeepDisplayOn(false) }
         let d = s.decision, now = s.inputs.now, previous = s.status
         var flag = s.flag
         var error: String? = nil

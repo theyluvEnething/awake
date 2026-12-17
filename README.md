@@ -1,6 +1,6 @@
 # Awake
 
-Keeps a MacBook running with its lid closed while Claude Code, Codex or T3 Code works,
+Keeps a MacBook running with its lid closed while Claude Code, Codex, T3 Code or Invariance Work runs a task,
 and lets it sleep normally otherwise. Requires macOS 26 or later. The release
 supports Apple Silicon and Intel Macs.
 
@@ -41,45 +41,56 @@ count. A running turn is checked every five seconds and gets the same one-minute
 grace period when it ends. T3 0.0.45's session format is supported; Settings > Activity
 shows T3's state and when monitoring is unavailable. Remote environments are not monitored by the Mac.
 
-The menu-bar cup shows the selected mode immediately: an outline cup for Off,
-a filled cup for Awake, and a filled cup with steam for Stay awake indefinitely.
-The tooltip shows the current sleep state. A badge means lid sleep was changed
-outside Awake or its helper needs setup. A dot at the cup's top left means
-Keep display on is holding the display, in any mode.
+Invariance Work is detected automatically, even when its own idle-sleep option is off.
+Every five seconds while Work runs, Awake reads only turn metadata from its local
+account databases. Only unfinished primary turns marked `inProgress` that started
+during this Work process count. No prompts, outputs or credentials are read.
+Quiet turns renew until they finish, then get the same minute of grace. The Activity
+view and `awake status` show whether local monitoring is available.
 
-- **Awake** keeps the Mac running with its lid closed while Claude or Codex works.
-  Unticked, the mode is Off. Turning it on reveals **Stay awake indefinitely**
-  underneath it in the menu.
-- **Settings…** groups wake controls, Activity and app maintenance.
-  **Stay awake indefinitely** keeps it running until you turn it off, restart
-  or log out. This control is disabled while Awake is off.
-- **Keep display on** in the cup menu and Settings keeps the screen on and unlocked indefinitely,
-  on battery too, including while the lid mode is Off. It prevents idle dimming, display sleep,
-  the screen saver, screen lock and idle system sleep until you turn it off, close the lid
-  or quit Awake. Closing the lid turns Keep display on off and disables
-  the control. After reopening the lid, turn it on again when needed. Turning it
-  off or quitting Awake also restores normal display sleep. The tooltip,
-  `awake status` and the log show when it holds the display.
+Choose one **Keep Mac awake** mode in the cup menu or Settings. The cup shows
+the selection. The status line explains what is happening right now.
+
+- **Off** (outline cup) allows normal lid sleep except during timers and explicit commands.
+- **While agents work** (filled cup) follows Claude Code, Codex, T3 Code and Invariance Work.
+- **Always** (steaming cup) keeps the Mac awake even without an active task.
+- **Keep awake for** starts a 30-minute, one-hour or two-hour timer without changing
+  the mode. Add 15 minutes or end it early. Ending the quick timer leaves other
+  requests alone. A timer counts down even while protections pause its effect.
+- **Keep display on** prevents idle dimming and automatic locking while the lid is open,
+  independently of the mode. Lock manually before leaving your Mac unattended.
+  Closing the lid releases the display request. Opening it restores the request
+  when the guards allow it. A dot on the cup means the display request is active.
+- **Activity…** opens the larger history window directly. A warning badge on the
+  cup indicates a helper error or a power setting changed outside Awake.
+
 - **Hide covered agent apps** in Settings, on by default: Claude and T3 Code keep drawing while
   other apps' windows cover theirs completely, which cost about a third of a CPU core on a
   MacBook Pro. Awake checks every 30 seconds and hides such an app, as Cmd-H does, once all of
   its windows have been fully covered for two checks in a row and it isn't the frontmost app.
   Switching to it shows it again. Each hide is logged.
 
-Awake's own Settings and Activity windows stop refreshing while they are covered or minimized.
+Awake remembers the mode and display selection across quit, logout and restart.
+Quitting releases both effects and ends the quick timer. Opening Awake resumes
+the saved preferences. Explicit command-line timers and commands run independently.
+Settings and Activity stop refreshing while covered or minimized.
 
 Awake releases its lid-closed holds at 20% battery unless charging, until the battery
 recovers above 25%. It also releases them at 40 °C battery temperature, until
 below 36 °C, and at high or critical thermal state. With the lid closed on
 battery it switches to Low Power and restores your energy mode afterwards.
-Keep display on continues through these guards; macOS can still force sleep at critical battery. It uses a temporary
+Keep display on has its own 5% threshold and resumes above 10%. Actual charging
+clears both battery limits. Connecting a charger without charging does not.
+The display follows the same temperature and thermal protections as the Mac.
+macOS can still force sleep at critical battery. Awake uses a temporary
 macOS assertion and does not change your display settings. Power changes are logged to
 `~/Library/Logs/awake.log`. macOS 27 no longer reports the battery temperature
 to apps, so Awake reads the hottest of the battery's SMC sensors instead.
 
 Settings > Activity graphs active agent turns, battery level, battery temperature and
-thermal state over time. The agents graph stacks the turns of Claude (orange), Codex (blue)
-and T3 Code (aqua) that ran during each minute, in any mode; its legend gives each count. **Open in separate window** shows a larger, resizable activity monitor
+thermal state over time. The agents graph stacks Claude (orange), Codex (blue),
+T3 Code (aqua) and Invariance Work (purple) turns in any mode. Its legend gives each count.
+**Open in separate window** shows a larger, resizable activity monitor
 with one-hour, six-hour, one-day and seven-day ranges, values at recorded moments,
 minimum/maximum values and access to the text log. Awake records once a minute and
 keeps seven days locally across restarts. Gaps during sleep and unavailable sensors
@@ -97,7 +108,7 @@ Add this repository's `bin/` directory to PATH, or call
 | `awake run -- <command>` | Keep the Mac running while the command runs; pass through Ctrl-C and its exit code. |
 | `awake for 90m` | Keep it running for a duration, such as `90s`, `2h` or `1h30m`. |
 | `awake stop` | End every `run` and `for` hold. |
-| `awake set off\|auto\|on` | Choose Off, Awake or Stay awake indefinitely. |
+| `awake set off\|auto\|on` | Choose Off, While agents work or Always. |
 | `awake status` | Show mode, lid sleep, display sleep, holds, battery, thermal state and Low Power. |
 
 ## Distribution and permissions

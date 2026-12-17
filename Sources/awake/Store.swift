@@ -34,16 +34,14 @@ enum Store {
 
     static func mode() -> ModeState? { read(ModeState.self, "mode") }
 
-    /// Sets a mode. Stay awake indefinitely remembers the mode it replaced and the boot it belongs to.
-    static func setMode(_ mode: Mode) {
-        write(Policy.setting(mode, from: self.mode(), boot: System.bootSession()), "mode")
-    }
+    static func setMode(_ mode: Mode) { write(ModeState(mode: mode), "mode") }
 
-    /// Ends Stay awake indefinitely, as logout does, and returns to the mode it replaced.
-    static func endOn() {
-        if let state = mode(), state.mode == .on {
-            write(ModeState(mode: state.base ?? .off), "mode")
-        }
+    static func setMenuQuit(_ quit: Bool) {
+        var state = mode() ?? ModeState(mode: .off)
+        let boot = quit ? System.bootSession() : nil
+        guard state.quitBoot != boot else { return }
+        state.quitBoot = boot
+        write(state, "mode")
     }
 
     /// Independent of the lid mode. A missing preference leaves normal display sleep enabled.

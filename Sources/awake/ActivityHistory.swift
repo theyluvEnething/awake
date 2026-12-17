@@ -26,13 +26,14 @@ struct ActivitySample: Codable, Equatable, Identifiable, Sendable {
 
 /// The agents Activity graphs, in the stacking and legend order.
 enum AgentKind: String, CaseIterable, Identifiable {
-    case claude, codex, t3
+    case claude, codex, t3, work
     var id: Self { self }
     var name: String {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
         case .t3: "T3 Code"
+        case .work: "Invariance Work"
         }
     }
 }

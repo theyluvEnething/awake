@@ -8,7 +8,8 @@ final class AwakeModel {
     var displayAwake = false
     var displayError: String?
     var samples: [ActivitySample] = []
-    var t3 = T3Monitor.State()
+    var t3 = LocalTurns.State()
+    var work = LocalTurns.State()
     var hideCovered = Store.hideCoveredAgents()
     /// Whether any part of an Awake window can be seen. While none can, the windows stop refreshing:
     /// a covered Settings window cost almost 1 % CPU redrawing every two seconds.
@@ -23,8 +24,8 @@ final class AwakeModel {
 struct SettingsView: View {
     let model: AwakeModel
     let updates: UpdateController
-    let setAwake: @MainActor @Sendable (Bool) -> Void
-    let setIndefinitely: @MainActor @Sendable (Bool) -> Void
+    let setMode: @MainActor @Sendable (Mode) -> Void
+    let changeTimer: @MainActor @Sendable (QuickTimer.Action) -> Void
     let setKeepDisplayOn: @MainActor @Sendable (Bool) -> Void
     let setHideCovered: @MainActor @Sendable (Bool) -> Void
     let openActivity: @MainActor @Sendable () -> Void
@@ -75,65 +76,124 @@ struct SettingsView: View {
     private var controls: some View {
         let s = model.snapshot
         let d = s.decision
-        return VStack(alignment: .leading, spacing: 20) {
-            Panel {
-                Toggle(isOn: Binding(get: { d.mode != .off }, set: setAwake)) {
-                    Row(Format.mode(.auto), detail: "With the lid closed while Claude, Codex or T3 Code works.")
+        let requests = d.holds.filter { $0.kind != .on && $0.name != QuickTimer.name }
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: d.pause != nil ? "pause.circle.fill" : s.flag ? "cup.and.saucer.fill" : model.displayAwake ? "display" : "moon.stars.fill")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(d.pause != nil ? Color.orange : Color.accentColor)
+                    .frame(width: 42, height: 42)
+                    .background((d.pause != nil ? Color.orange : Color.accentColor).opacity(0.11), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.displayAwake && !s.flag && d.mode == .off && d.pause == nil ? "Display stays on" : Format.lidStatus(s))
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(2)
+                    Text(s.flag ? "Your Mac stays awake with the lid closed." : "Your Mac can sleep when you close the lid.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.secondaryInk)
                 }
-                Toggle(isOn: Binding(get: { d.mode == .on }, set: setIndefinitely)) {
-                    Row(Format.mode(.on), detail: "Until you turn it off, restart or log out.")
+                Spacer()
+            }
+            .foregroundStyle(Palette.ink)
+
+            ForEach([s.status?.error, model.displayError].compactMap { $0 }, id: \.self) { error in
+                Label(Format.capitalized(error), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.orange)
+            }
+
+            Panel("Keep Mac awake") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Keep Mac awake", selection: Binding(get: { d.mode }, set: setMode)) {
+                        ForEach(Mode.allCases, id: \.self) { mode in
+                            Text(Format.mode(mode)).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("wakeMode")
+                    Text(Format.sentence(Format.explain(d.mode)))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .disabled(d.mode == .off)
-                Toggle(isOn: Binding(get: { s.inputs.keepDisplayOn }, set: setKeepDisplayOn)) {
-                    Row("Keep display on", detail: "Keep the screen on and unlocked, on battery too, until you turn this off, close the lid or quit Awake.")
+                if let timer = d.quickTimer, let end = timer.until, let start = timer.since {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 10) {
+                            Label("Until " + Format.clock(end), systemImage: "timer")
+                                .font(.system(size: 13, weight: .medium))
+                            Text(Format.remaining(end - s.inputs.now) + " left")
+                                .monospacedDigit().foregroundStyle(Palette.secondaryInk)
+                            Spacer()
+                            Button("+15 min") { changeTimer(.extend) }.accessibilityLabel("Add 15 minutes")
+                            Button("End timer") { changeTimer(.cancel) }
+                        }
+                        ProgressView(value: min(1, max(0, (s.inputs.now - start) / max(1, end - start))))
+                            .accessibilityLabel("Timer progress")
+                    }
+                } else if d.mode != .on {
+                    HStack(spacing: 8) {
+                        Label("Keep awake for", systemImage: "timer")
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        ForEach(QuickTimer.presets, id: \.self) { minutes in
+                            Button(Format.duration(minutes)) { changeTimer(.start(minutes)) }
+                        }
+                    }
                 }
-                .disabled(s.lidClosed)
-                Toggle(isOn: Binding(get: { model.hideCovered }, set: setHideCovered)) {
-                    Row("Hide covered agent apps", detail: "Claude and T3 Code keep drawing behind other windows. Awake hides them after about a minute fully covered; switching to one shows it again.")
+                Toggle(isOn: Binding(get: { d.keepDisplayOn }, set: setKeepDisplayOn)) {
+                    Row("Keep display on", detail: d.displayPause.map(Format.paused)
+                        ?? "Prevents idle dimming and locking while the lid is open.")
                 }
             }
 
-            Panel("Now") {
-                Row("Lid sleep", value: Format.lidSleep(s.flag))
-                Row("Display sleep", value: model.displayAwake ? "Off" : "On")
-                ForEach(d.holds, id: \.name) { hold in
-                    Row(Format.hold(hold, now: s.inputs.now))
-                }
-                if let pause = d.pause {
-                    Row("Paused", value: Format.capitalized(Format.pause(pause)))
-                }
-                if let error = s.status?.error {
-                    Label(Format.capitalized(error), systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.orange)
-                }
-                if let error = model.displayError {
-                    Label(Format.capitalized(error), systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.orange)
+            if !requests.isEmpty {
+                Panel(d.pause == nil ? "Keeping your Mac awake" : "Paused requests") {
+                    ForEach(requests, id: \.name) { hold in
+                        if case .agent(let id) = hold.kind, let kind = AgentKind(rawValue: id) {
+                            HStack(spacing: 8) {
+                                Circle().fill(Palette.agent(kind)).frame(width: 8, height: 8)
+                                Text(kind.name).fontWeight(.medium)
+                                if let detail = hold.detail {
+                                    Text(detail).foregroundStyle(Palette.secondaryInk).lineLimit(1).truncationMode(.middle)
+                                }
+                                Spacer()
+                                Text(hold.finishing ? "Finishing" : Format.age(s.inputs.now - (hold.since ?? s.inputs.now)))
+                                    .monospacedDigit().foregroundStyle(Palette.secondaryInk)
+                            }
+                            .font(.system(size: 13))
+                        } else {
+                            Row(Format.hold(hold, now: s.inputs.now))
+                        }
+                    }
                 }
             }
 
-            Panel {
+            Panel("Power") {
                 if let battery = s.inputs.battery {
                     Row("Battery", value: Format.battery(battery))
                 }
                 Row("Thermal state", value: Format.thermal(s.inputs.thermal))
-                Row("Low Power", value: Format.lowPower(setByAwake: s.savedEnergy != nil))
+                if s.savedEnergy != nil { Row("Low Power", value: Format.lowPower(setByAwake: true)) }
+                DisclosureGroup("Battery and heat protections") {
+                    Text(Format.guards)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondaryInk)
             }
-
-            DisclosureGroup("Battery and heat protections") {
-                Text(Format.guards)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.secondaryInk)
         }
     }
 
     private var maintenance: some View {
         VStack(alignment: .leading, spacing: 20) {
+            Panel("Background activity") {
+                Toggle(isOn: Binding(get: { model.hideCovered }, set: setHideCovered)) {
+                    Row("Hide covered agent apps", detail: "Hide Claude and T3 Code after a minute behind other windows to reduce CPU use. Switching back shows them again.")
+                }
+            }
             Panel("Updates") {
                 Toggle(isOn: Binding(get: { updates.automatic }, set: updates.setAutomatic)) {
                     Row("Automatic updates", detail: "Download quietly and install when you quit Awake.")
@@ -205,18 +265,19 @@ enum Palette {
     static let ink = Color(nsColor: dynamic(light: .labelColor, dark: rgb(0.929, 0.933, 0.941)))
     static let secondaryInk = Color(nsColor: dynamic(light: .secondaryLabelColor, dark: rgb(0.604, 0.616, 0.643)))
 
-    /// The agents graph: orange, blue and aqua from a categorical palette checked for colour-blind
-    /// separation and contrast on these panels, each stepped for light and dark.
+    /// The agents graph and legend use the same colors in each appearance.
     static func agent(_ kind: AgentKind) -> Color {
         switch kind {
         case .claude: claude
         case .codex: codex
         case .t3: t3
+        case .work: work
         }
     }
     private static let claude = Color(nsColor: dynamic(light: hex(0xEB6834), dark: hex(0xD95926)))
     private static let codex = Color(nsColor: dynamic(light: hex(0x2A78D6), dark: hex(0x3987E5)))
     private static let t3 = Color(nsColor: dynamic(light: hex(0x1BAF7A), dark: hex(0x199E70)))
+    private static let work = Color(nsColor: dynamic(light: hex(0x9851BC), dark: hex(0xC68CEA)))
 
     private static func hex(_ value: Int) -> NSColor {
         rgb(Double(value >> 16 & 0xFF) / 255, Double(value >> 8 & 0xFF) / 255, Double(value & 0xFF) / 255)

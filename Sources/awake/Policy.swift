@@ -2,22 +2,37 @@ import Foundation
 
 // The decision logic, kept free of I/O so it can be checked without root.
 
-/// The modes the UI calls Off, Awake and Stay awake indefinitely (see `Format.mode`). Off: the Mac
-/// sleeps when the lid closes. Awake: it keeps running while an agent turn runs. Stay awake
-/// indefinitely: it keeps running until the mode changes, the Mac restarts or the user logs out.
-enum Mode: String, Codable, Sendable {
+enum Mode: String, Codable, CaseIterable, Sendable {
     case off, auto, on
 }
 
-/// The `mode` file. Stay awake indefinitely only lasts for the boot it was turned on in, then falls
-/// back to `base`.
+/// Quit suspends the selection until the menu reopens or a new boot starts.
 struct ModeState: Codable, Equatable, Sendable {
     var mode: Mode
-    var base: Mode? = nil
-    var boot: String? = nil
+    var quitBoot: String? = nil
 }
 
-/// One lease file. Agent leases come from hooks; run and for leases come from the command line.
+enum QuickTimer {
+    static let name = "for-quick-timer"
+    static let presets = [30, 60, 120]
+
+    enum Action: Sendable {
+        case start(Int), extend, cancel
+
+        func applying(to current: Lease?, now: Double) -> Lease? {
+            switch self {
+            case .start(let minutes): return Lease(started: now, until: now + Double(minutes) * 60)
+            case .extend:
+                guard var timer = current, let end = timer.until, end > now else { return nil }
+                timer.until = end + 900
+                return timer
+            case .cancel: return nil
+            }
+        }
+    }
+}
+
+/// One lease file per agent turn, command or timer.
 struct Lease: Codable, Equatable, Sendable {
     var agent: String? = nil
     var sessionId: String? = nil
@@ -33,9 +48,9 @@ struct Lease: Codable, Equatable, Sendable {
 enum LeaseKind: Sendable {
     case agent, run, timer
 
-    /// The kind follows from the file name: claude/codex/t3-<session>, run-<pid>, for-<id>.
+    /// The kind follows from the file name: agent-<session>, run-<pid>, for-<id>.
     init?(fileName: String) {
-        if fileName.hasPrefix("claude-") || fileName.hasPrefix("codex-") || fileName.hasPrefix("t3-") {
+        if ["claude-", "codex-", "t3-", "work-"].contains(where: fileName.hasPrefix) {
             self = .agent
         } else if fileName.hasPrefix("run-") {
             self = .run
@@ -108,6 +123,8 @@ enum Thermal: Int, Comparable, Sendable {
 struct Guards: Codable, Equatable, Sendable {
     var battery = false
     var heat = false
+    /// Absent in status files saved before the display had a battery guard.
+    var displayBattery: Bool? = nil
 }
 
 struct Inputs: Sendable {
@@ -122,6 +139,7 @@ struct Inputs: Sendable {
     var releaseUntil: Double?
     var releaseBoot: String? = nil
     var keepDisplayOn = false
+    var lidClosed = false
 }
 
 /// Something that wants the Mac running with the lid closed.
@@ -145,6 +163,8 @@ struct Hold: Equatable, Sendable {
 
 /// Why a guard keeps the Mac sleeping although something holds it.
 enum Pause: Equatable, Sendable {
+    case lidClosed
+    case sensorUnavailable
     case battery(Int)
     /// Degrees Celsius.
     case heat(Double)
@@ -155,15 +175,17 @@ struct Decision: Equatable, Sendable {
     var mode: Mode
     var keepDisplayOn = false
     var holds: [Hold] = []
-    /// Only pauses lid-closed holds. Keep display on is independent of these guards.
     var pause: Pause? = nil
+    var displayPause: Pause? = nil
+    var menuQuit = false
     var guards = Guards()
     var released = false
     /// Lease files that no longer matter.
     var expired: [String] = []
 
     var awake: Bool { !holds.isEmpty && pause == nil && !released }
-    var displayAwake: Bool { keepDisplayOn && !released }
+    var displayAwake: Bool { keepDisplayOn && !released && !menuQuit && displayPause == nil }
+    var quickTimer: Hold? { holds.first { $0.name == QuickTimer.name } }
 }
 
 enum EnergyAction: Equatable, Sendable {
@@ -182,13 +204,16 @@ enum Policy {
     static let tombstoneLife: Double = 10 * 60
     static let lowBattery = 20
     static let batteryResume = 25
+    static let displayLow = 5
+    static let displayResume = 10
     static let hot = 40.0
     static let coolResume = 36.0
     static let lowPower = 1
 
     static func decide(_ i: Inputs) -> Decision {
-        let mode = effectiveMode(i.mode, boot: i.boot)
-        var d = Decision(mode: mode, keepDisplayOn: i.keepDisplayOn)
+        let quit = i.mode?.quitBoot == i.boot
+        var d = Decision(mode: i.mode?.mode ?? .off, keepDisplayOn: i.keepDisplayOn, menuQuit: quit)
+        let mode = quit ? .off : d.mode
         if mode == .on {
             d.holds.append(Hold(kind: .on, name: "on"))
         }
@@ -228,7 +253,7 @@ enum Policy {
                     d.expired.append(e.name)
                 }
             case .timer:
-                if let until = l.until, until > i.now {
+                if let until = l.until, until > i.now, !(quit && e.name == QuickTimer.name) {
                     d.holds.append(Hold(kind: .timer, name: e.name, since: l.started, until: until))
                 } else {
                     d.expired.append(e.name)
@@ -236,26 +261,27 @@ enum Policy {
             }
         }
 
+        d.guards = i.guards
         if let b = i.battery {
             d.guards.battery = !b.charging && (b.level <= lowBattery || (i.guards.battery && b.level <= batteryResume))
+            d.guards.displayBattery = !b.charging && (b.level <= displayLow || (i.guards.displayBattery == true && b.level <= displayResume))
             if let t = b.temperature {
                 d.guards.heat = t >= hot || (i.guards.heat && t >= coolResume)
             }
         }
-        if !d.holds.isEmpty {
-            if let b = i.battery, d.guards.battery {
-                d.pause = .battery(b.level)
-            } else if let t = i.battery?.temperature, d.guards.heat {
-                d.pause = .heat(t)
-            } else if i.thermal >= .serious {
-                d.pause = .thermal(i.thermal)
-            }
+        func pause(lowBattery: Bool) -> Pause? {
+            if i.thermal >= .serious { return .thermal(i.thermal) }
+            if d.guards.heat { return i.battery?.temperature.map(Pause.heat) ?? .sensorUnavailable }
+            if lowBattery { return i.battery.map { .battery($0.level) } ?? .sensorUnavailable }
+            return nil
         }
+        if !d.holds.isEmpty { d.pause = pause(lowBattery: d.guards.battery) }
+        if i.keepDisplayOn { d.displayPause = i.lidClosed ? .lidClosed : pause(lowBattery: d.guards.displayBattery == true) }
         d.released = (i.releaseUntil ?? 0) > i.now && (i.releaseBoot ?? i.boot) == i.boot
         return d
     }
 
-    /// Agent turns running now or ended within the last minute, by agent ("claude", "codex", "t3"), in
+    /// Agent turns running now or ended within the last minute, by agent, in
     /// any mode: the turns `decide` holds the Mac for in Awake mode. Activity records this once a
     /// minute, so a turn shorter than a minute still shows.
     static func activeAgents(_ i: Inputs) -> [String: Int] {
@@ -330,25 +356,5 @@ extension Lease {
             lease.endedAt = max(lease.endedAt ?? e.stamp, e.stamp)
         }
         return lease
-    }
-}
-
-extension Policy {
-    /// The mode in force: Stay awake indefinitely ends when the Mac restarts and falls back to the
-    /// mode it replaced.
-    static func effectiveMode(_ state: ModeState?, boot: String) -> Mode {
-        guard let state else { return .off }
-        if state.mode == .on && state.boot != boot {
-            return state.base == .auto ? .auto : .off
-        }
-        return state.mode
-    }
-
-    /// The mode file after setting `mode`.
-    static func setting(_ mode: Mode, from old: ModeState?, boot: String) -> ModeState {
-        guard mode == .on else { return ModeState(mode: mode) }
-        let current = effectiveMode(old, boot: boot)
-        let base = current == .on ? (old?.base ?? .off) : current
-        return ModeState(mode: .on, base: base, boot: boot)
     }
 }

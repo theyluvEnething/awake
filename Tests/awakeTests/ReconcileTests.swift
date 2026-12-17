@@ -39,6 +39,8 @@ import Testing
         }
         enum T3Monitor {
             static func server() -> Proc.Info? { nil }
+        }
+        enum LocalTurns {
             static func synchronize(now: Double) {}
         }
         struct ActivitySample {
@@ -93,12 +95,10 @@ import Testing
         System.closed = true
         check("closed lid suppresses display before reconcile", !Snapshot.take().decision.displayAwake)
         Reconcile.run()
-        check("closed lid clears display preference", !Store.displayOn)
+        check("closed lid remembers display preference", Store.displayOn)
         System.closed = false
         Reconcile.run()
-        check("reopening leaves display off", !Snapshot.take().decision.displayAwake && !Store.displayOn)
-        Store.displayOn = true
-        check("explicit reactivation works", Snapshot.take().decision.displayAwake)
+        check("reopening restores the display", Snapshot.take().decision.displayAwake && Store.displayOn)
         Store.displayOn = false
 
         reset()
@@ -124,7 +124,7 @@ import Testing
 
         reset()
         Reconcile.run()
-        Store.selected = ModeState(mode: .on, base: .off, boot: "boot")
+        Store.selected = ModeState(mode: .on)
         System.flag = false; System.immediate = true
         Reconcile.run()
         check("renewed awake decision cancels sleep", System.sleeps == 0 && System.flag)
