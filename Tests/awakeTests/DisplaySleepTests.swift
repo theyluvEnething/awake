@@ -3,6 +3,28 @@ import Testing
 @testable import awake
 
 @Suite(.serialized) @MainActor struct DisplaySleepTests {
+    @Test func inspectorExcludesAwakeAndFollowsLiveSystemAndDisplayRequests() throws {
+        let display = DisplaySleep()
+        display.update(true)
+        defer { display.end() }
+        func own() -> IdleRequest? { DisplaySleep.otherRequests().first { $0.id == getpid() } }
+        #expect(own() == nil)
+        var system = IOPMAssertionID(0)
+        try #require(IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString,
+                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                "Awake test system" as CFString, &system) == kIOReturnSuccess)
+        defer { IOPMAssertionRelease(system) }
+        #expect(own()?.target == "Mac")
+        var screen = IOPMAssertionID(0)
+        try #require(IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString,
+                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                "Awake test screen" as CFString, &screen) == kIOReturnSuccess)
+        #expect(own()?.target == "Mac and display")
+        IOPMAssertionRelease(screen)
+        #expect(own()?.target == "Mac")
+        #expect(DisplaySleep.held(by: getpid()))
+    }
+
     @Test func guardTransitionsReleaseAndRestoreTheRealAssertion() throws {
         let display = DisplaySleep()
         defer { display.end() }

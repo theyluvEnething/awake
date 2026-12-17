@@ -123,6 +123,9 @@ enum Commands {
         for (i, hold) in (holds.isEmpty ? ["None"] : holds).enumerated() {
             rows.append((i == 0 ? "Holds" : "", hold))
         }
+        for request in DisplaySleep.otherRequests() {
+            rows.append(("Other app", "\(request.app) · \(request.target) idle sleep"))
+        }
         if let pause = d.pause { rows.append(("Paused", Format.capitalized(Format.pause(pause)))) }
         if let status = s.status, status.awake != s.flag {
             rows.append(("Warning", Format.capitalized(Format.changedOutside(flag: s.flag))))

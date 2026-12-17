@@ -31,6 +31,7 @@ struct SettingsView: View {
     let openActivity: @MainActor @Sendable () -> Void
     let uninstall: @MainActor @Sendable () -> Void
     @State private var page = Page.awake
+    @State private var otherRequests: [IdleRequest] = []
 
     private enum Page: String, CaseIterable, Identifiable {
         case awake = "Awake", activity = "Activity", app = "App"
@@ -65,10 +66,11 @@ struct SettingsView: View {
         .frame(width: 520, height: 640)
         .background(Color(nsColor: Palette.canvas))
         .toggleStyle(TrailingSwitch())
-        .task {
+        .task(id: page) {
             while !Task.isCancelled {
+                if model.visible && page == .awake { otherRequests = DisplaySleep.otherRequests() }
                 try? await Task.sleep(for: .seconds(2))
-                if model.visible { model.snapshot = Snapshot.take() }
+                if !Task.isCancelled && model.visible { model.snapshot = Snapshot.take() }
             }
         }
     }
@@ -77,7 +79,7 @@ struct SettingsView: View {
         let s = model.snapshot
         let d = s.decision
         let requests = d.holds.filter { $0.kind != .on && $0.name != QuickTimer.name }
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: d.pause != nil ? "pause.circle.fill" : s.flag ? "cup.and.saucer.fill" : model.displayAwake ? "display" : "moon.stars.fill")
                     .font(.system(size: 22, weight: .medium))
@@ -183,6 +185,14 @@ struct SettingsView: View {
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.secondaryInk)
+            }
+
+            if !otherRequests.isEmpty {
+                Panel("Other apps preventing idle sleep", note: "These requests are independent of Awake and don’t override lid sleep.") {
+                    ForEach(otherRequests) { request in
+                        Row(request.app, value: request.target)
+                    }
+                }
             }
         }
     }

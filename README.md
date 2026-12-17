@@ -74,6 +74,9 @@ Awake remembers the mode and display selection across quit, logout and restart.
 Quitting releases both effects and ends the quick timer. Opening Awake resumes
 the saved preferences. Explicit command-line timers and commands run independently.
 Settings and Activity stop refreshing while covered or minimized.
+Settings and `awake status` also show other apps requesting that the Mac or
+display stay awake while idle. Awake leaves those requests alone and does not
+store their names or reasons in its activity history.
 
 Awake releases its lid-closed holds at 20% battery unless charging, until the battery
 recovers above 25%. It also releases them at 40 °C battery temperature, until
