@@ -6,10 +6,8 @@ enum Mode: String, Codable, CaseIterable, Sendable {
     case off, auto, on
 }
 
-/// Quit suspends the selection until the menu reopens or a new boot starts.
 struct ModeState: Codable, Equatable, Sendable {
     var mode: Mode
-    var quitBoot: String? = nil
 }
 
 enum QuickTimer {
@@ -138,6 +136,7 @@ struct Inputs: Sendable {
     /// Logout and uninstall keep the flag off until this time, within the boot they happened in.
     var releaseUntil: Double?
     var releaseBoot: String? = nil
+    var quitBoot: String? = nil
     var keepDisplayOn = false
     var lidClosed = false
 }
@@ -211,7 +210,7 @@ enum Policy {
     static let lowPower = 1
 
     static func decide(_ i: Inputs) -> Decision {
-        let quit = i.mode?.quitBoot == i.boot
+        let quit = i.quitBoot == i.boot
         var d = Decision(mode: i.mode?.mode ?? .off, keepDisplayOn: i.keepDisplayOn, menuQuit: quit)
         let mode = quit ? .off : d.mode
         if mode == .on {

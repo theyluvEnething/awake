@@ -50,6 +50,8 @@ import Testing
             static func record(_ sample: ActivitySample) throws {}
         }
         enum Store {
+            static var menuQuitBoot: String?
+            static func quitBoot() -> String? { menuQuitBoot }
             static var saved: Status? = nil
             static var selected = ModeState(mode: .off)
             static var logs: [String] = []
@@ -99,6 +101,19 @@ import Testing
         System.closed = false
         Reconcile.run()
         check("reopening restores the display", Snapshot.take().decision.displayAwake && Store.displayOn)
+        Store.displayOn = false
+
+        reset()
+        System.closed = false
+        System.immediate = true
+        Store.selected = ModeState(mode: .on)
+        Store.displayOn = true
+        Store.menuQuitBoot = "boot"
+        Reconcile.run(); Reconcile.run()
+        check("background checks honor quit independently of the selected mode", !System.flag && !Snapshot.take().decision.displayAwake)
+        Store.menuQuitBoot = nil
+        Reconcile.run()
+        check("opening the menu restores both selections", System.flag && Snapshot.take().decision.displayAwake)
         Store.displayOn = false
 
         reset()

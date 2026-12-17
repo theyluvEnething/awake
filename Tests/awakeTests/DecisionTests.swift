@@ -118,7 +118,7 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         quick.name = "for-quick-timer"
         var i = inputs(.auto, leases: [quick, timer, run])
         #expect(Policy.decide(i).holds.count == 3)
-        i.mode?.quitBoot = i.boot
+        i.quitBoot = i.boot
         let d = Policy.decide(i)
         #expect(d.expired == ["for-quick-timer"])
         #expect(Set(d.holds.map(\.name)) == ["for-x", "run-321"])
@@ -318,7 +318,7 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         let legacy = Data(#"{"mode":"on","base":"auto","boot":"boot-0"}"#.utf8)
         i.mode = try JSONDecoder().decode(ModeState.self, from: legacy)
         #expect(Policy.decide(i).awake)
-        i.mode?.quitBoot = "boot-0"
+        i.quitBoot = "boot-0"
         #expect(Policy.decide(i).awake)
     }
 
@@ -360,14 +360,14 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 @Suite struct ModeSetting {
     @Test func quitSuspendsSelectionsButExplicitCommandsStillWork() throws {
         var i = inputs(.on, keepDisplayOn: true)
-        i.mode?.quitBoot = i.boot
+        i.quitBoot = i.boot
         let d = Policy.decide(i)
         #expect(d.mode == .on && d.keepDisplayOn)
         #expect(!d.awake && !d.displayAwake)
         i.leases = [CommandsAndTimers().run]
         #expect(Policy.decide(i).holds.map(\.kind) == [.command])
         i.leases = []
-        i.mode?.quitBoot = nil
+        i.quitBoot = nil
         #expect(Policy.decide(i).awake && Policy.decide(i).displayAwake)
     }
 

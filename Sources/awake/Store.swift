@@ -18,7 +18,7 @@ struct Status: Codable, Equatable, Sendable {
 }
 
 /// ~/Library/Application Support/awake: mode, display, hide-covered, leases/, events/, saved energy mode, status,
-/// release, lock.
+/// release, quit-boot, lock.
 /// Every file is small JSON, written to a temporary file and renamed into place.
 enum Store {
     static let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -34,14 +34,21 @@ enum Store {
 
     static func mode() -> ModeState? { read(ModeState.self, "mode") }
 
-    static func setMode(_ mode: Mode) { write(ModeState(mode: mode), "mode") }
+    static func setMode(_ mode: Mode) {
+        write(ModeState(mode: mode), "mode")
+        setMenuQuit(false)
+    }
 
+    /// Record Quit even if a helper call is holding the reconcile lock. The next check must
+    /// release the holds without overwriting the user's selected mode.
+    static func quitBoot() -> String? { read(String.self, "quit-boot") }
     static func setMenuQuit(_ quit: Bool) {
-        var state = mode() ?? ModeState(mode: .off)
-        let boot = quit ? System.bootSession() : nil
-        guard state.quitBoot != boot else { return }
-        state.quitBoot = boot
-        write(state, "mode")
+        if quit {
+            write(System.bootSession(), "quit-boot")
+            removeLease(QuickTimer.name)
+        } else {
+            remove(dir.appending(path: "quit-boot"))
+        }
     }
 
     /// Independent of the lid mode. A missing preference leaves normal display sleep enabled.

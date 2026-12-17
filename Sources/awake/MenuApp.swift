@@ -67,11 +67,9 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if paths.atRequiredLocation {
-            _ = Store.withLock {
-                Store.removeRetiredDisplayPreference()
-                Store.setMenuQuit(false)
-                Store.clearRelease()
-            }
+            Store.setMenuQuit(false)
+            Store.removeRetiredDisplayPreference()
+            Store.clearRelease()
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -118,9 +116,11 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !uninstalling else { return .terminateNow }
         let restartingForUpdate = updates.restartRequested
+        let quitting = paths.atRequiredLocation && !restartingForUpdate
+        if quitting { Store.setMenuQuit(true) }
         endDisplay(restartingForUpdate ? "restarting to update" : "Awake quit")
-        if !restartingForUpdate {
-            change { Store.setMenuQuit(true) }
+        if quitting {
+            _ = Store.withLock(timeout: 2) { Reconcile.run(locked: true) }
         }
         return .terminateNow
     }
