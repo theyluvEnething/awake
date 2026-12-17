@@ -114,7 +114,7 @@ enum Commands {
             ("Mode", Format.mode(d.mode)),
             ("Lid sleep", "\(Format.lidSleep(s.flag)): \(Format.lidEffect(s.flag))"),
             ("Lid", s.lidClosed ? "Closed" : "Open"),
-            ("Display sleep", Format.displaySleep(held: DisplaySleep.held(), requested: d.keepDisplayOn, pause: d.displayPause)),
+            ("Display hold", Format.displayHold(held: DisplaySleep.held(), requested: d.keepDisplayOn, pause: d.displayPause)),
         ]
         let holds = d.holds.map { Format.hold($0, now: s.inputs.now) }
         if d.menuQuit { rows.append(("Menu", "Quit, reopen Awake to resume your preferences")) }

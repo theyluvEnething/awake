@@ -30,12 +30,17 @@ private let now = 1_790_000_000.0
     }
 
     @Test(arguments: [
-        (true, true, "Off: Keep display on is active"),
-        (false, false, "On"),
-        (false, true, "On: Keep display on works while Awake's menu runs"),
+        (true, true, "Active"),
+        (false, false, "Off"),
+        (false, true, "Requested, no active display hold"),
     ] as [(Bool, Bool, String)])
-    func displaySleep(held: Bool, requested: Bool, text: String) {
-        #expect(Format.displaySleep(held: held, requested: requested) == text)
+    func displayHold(held: Bool, requested: Bool, text: String) {
+        #expect(Format.displayHold(held: held, requested: requested) == text)
+    }
+
+    @Test func displayPauseExplainsTheRequestWithoutClaimingSystemSleepIsEnabled() {
+        #expect(Format.displayHold(held: false, requested: true, pause: .lidClosed) == "Paused: lid closed")
+        #expect(Format.displayHold(held: false, requested: true, pause: .battery(5)) == "Paused: battery at 5 %")
     }
 
     @Test(arguments: [

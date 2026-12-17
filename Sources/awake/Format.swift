@@ -85,12 +85,11 @@ enum Format {
 
     // MARK: Display
 
-    /// Display sleep as Keep display on leaves it: off while Awake's assertion holds the display.
-    static func displaySleep(held: Bool, requested: Bool, pause: Pause? = nil) -> String {
-        if held { return "Off: Keep display on is active" }
-        guard requested else { return "On" }
-        if let pause { return "On: " + paused(pause) }
-        return "On: Keep display on works while Awake's menu runs"
+    static func displayHold(held: Bool, requested: Bool, pause: Pause? = nil) -> String {
+        if held { return "Active" }
+        guard requested else { return "Off" }
+        if let pause { return paused(pause) }
+        return "Requested, no active display hold"
     }
 
     static func duration(_ minutes: Int) -> String {

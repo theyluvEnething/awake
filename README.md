@@ -112,7 +112,7 @@ Add this repository's `bin/` directory to PATH, or call
 | `awake for 90m` | Keep it running for a duration, such as `90s`, `2h` or `1h30m`. |
 | `awake stop` | End every `run` and `for` hold. |
 | `awake set off\|auto\|on` | Choose Off, While agents work or Always. |
-| `awake status` | Show mode, lid sleep, display sleep, holds, battery, thermal state and Low Power. |
+| `awake status` | Show mode, lid sleep, Awake's display hold, other requests, battery, thermal state and Low Power. |
 
 ## Distribution and permissions
 
