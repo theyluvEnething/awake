@@ -11,6 +11,7 @@ import Testing
         var writeFails = false
         var virtualFails = false
         var wakes = 0, created = 0, removed = 0
+        var wakeActive = false
 
         func screens() -> DesktopScreens? { current }
         func brightness(_ panel: CGDirectDisplayID) -> Float? { panel == 1 ? level : nil }
@@ -21,8 +22,8 @@ import Testing
             writes.append(value)
             return true
         }
-        func wakeDisplay() -> Bool { wakes += 1; return true }
-        func endWake() {}
+        func wakeDisplay() -> Bool { wakes += 1; wakeActive = true; return true }
+        func endWake() { wakeActive = false }
         func makeVirtualDisplay() -> CGDirectDisplayID? {
             created += 1
             guard !virtualFails else { return nil }
@@ -118,6 +119,71 @@ import Testing
         desktop.update(interactive: true, lidClosed: true, now: 38)
         desktop.update(interactive: false, lidClosed: true, now: 39)
         #expect(screens.created == 2 && screens.removed == 2)
+    }
+
+    @Test func lowBatteryReleasesTheDesktopBeforeThePanelReturns() {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let screens = Screens()
+        let desktop = ClosedLidDesktop(hardware: screens, recoveryFile: file)
+        var inputs = Inputs(now: 0, boot: "boot", mode: ModeState(mode: .on), leases: [],
+                            battery: Battery(level: 9, charging: true, external: true, temperature: 30),
+                            thermal: .nominal, guards: Guards(), releaseUntil: nil, keepDisplayOn: true, lidClosed: true)
+        func refresh(_ time: Double) {
+            inputs.now = time
+            let decision = Policy.decide(inputs)
+            inputs.guards = decision.guards
+            desktop.update(interactive: decision.interactive, lidClosed: inputs.lidClosed, now: time)
+        }
+        refresh(0)
+        screens.current = DesktopScreens(panel: nil, active: [])
+        refresh(1)
+        refresh(2)
+        #expect(screens.level == 0 && screens.wakeActive && screens.current.active == [42])
+        inputs.battery?.charging = false
+        refresh(3)
+        refresh(4)
+        #expect(!screens.wakeActive && screens.removed == 1 && screens.current.active.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        inputs.lidClosed = false
+        screens.current = DesktopScreens(panel: 1, active: [1])
+        refresh(5)
+        #expect(screens.writes == [0, 0.75] && screens.wakes == 1 && screens.created == 1)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aRenderingScreenNoLongerNeedsTemporaryUserActivity() {
+        let screens = Screens()
+        screens.current = DesktopScreens(panel: nil, active: [])
+        let desktop = ClosedLidDesktop(hardware: screens, recoveryFile: file)
+        desktop.update(interactive: true, lidClosed: true, now: 0)
+        #expect(screens.wakeActive)
+        screens.current.active = [2]
+        desktop.update(interactive: true, lidClosed: true, now: 1)
+        #expect(!screens.wakeActive && screens.created == 0)
+
+        screens.current.active = []
+        desktop.update(interactive: true, lidClosed: true, now: 2)
+        desktop.update(interactive: true, lidClosed: true, now: 3)
+        desktop.update(interactive: true, lidClosed: true, now: 4)
+        #expect(!screens.wakeActive && screens.current.active == [42])
+        #expect(screens.wakes == 2 && screens.removed == 0)
+    }
+
+    @Test func aNewClosureCanUseTheFallbackImmediatelyAfterThePanelReturned() {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let screens = Screens()
+        screens.current = DesktopScreens(panel: nil, active: [])
+        let desktop = ClosedLidDesktop(hardware: screens, recoveryFile: file)
+        desktop.update(interactive: true, lidClosed: true, now: 0)
+        desktop.update(interactive: true, lidClosed: true, now: 1)
+        screens.current = DesktopScreens(panel: 1, active: [1, 42])
+        desktop.update(interactive: true, lidClosed: false, now: 2)
+        #expect(screens.removed == 1 && screens.current.active == [1])
+        screens.current = DesktopScreens(panel: nil, active: [])
+        desktop.update(interactive: true, lidClosed: true, now: 3)
+        desktop.update(interactive: true, lidClosed: true, now: 4)
+        #expect(screens.created == 2 && screens.current.active == [42])
+        #expect(desktop.error == nil)
     }
 
     @Test func openingKeepsTheFallbackUntilThePanelCanRender() {

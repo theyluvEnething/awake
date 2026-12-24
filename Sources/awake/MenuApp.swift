@@ -731,6 +731,16 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
     }
 
+    private func powerChanged() {
+        // Release the menu's own assertions without waiting for the helper or the state lock.
+        let s = refresh()
+        // Time-remaining estimates change often. Only rescan agents and write state for a
+        // changed guard, a flag mismatch or a check already applying an older reading.
+        if s.decision.guards != s.inputs.guards || s.decision.awake != s.flag || reconcileTask != nil {
+            reconcileInBackground()
+        }
+    }
+
     private func watchSystem() {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -753,7 +763,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil,
                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileInBackground() }
+            MainActor.assumeIsolated { self?.powerChanged() }
         }
         DistributedNotificationCenter.default().addObserver(forName: Self.showSettings, object: nil,
                                                             queue: .main) { [weak self] _ in
@@ -778,13 +788,13 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             IOObjectRelease(root)
             lidPort = port
         }
-        // The charger: battery and AC switch over.
-        if let source = IOPSCreateLimitedPowerNotification({ context in
+        // Charge can cross a limit without switching between battery and AC.
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let app = Unmanaged<MenuApp>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { app.reconcileInBackground() }
+            MainActor.assumeIsolated { app.powerChanged() }
         }, context)?.takeRetainedValue() {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             powerSource = source
         }
     }

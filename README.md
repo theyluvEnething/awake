@@ -97,12 +97,21 @@ hotspot, choose **Automatic** under **Ask to join hotspots** in Wi-Fi settings
 for [macOS to rejoin when no known network is available](https://support.apple.com/guide/mac-help/mh11935/mac).
 The phone can still disconnect an idle hotspot.
 
-Awake releases its lid-closed holds at 20% battery unless charging, until the battery
-recovers above 25%. It also releases them at 40 °C battery temperature, until
-below 36 °C, and at high or critical thermal state.
-Keep display on with the lid open has its own 5% threshold and resumes above 10%. Actual charging
+### Battery and heat protections
+
+When the battery isn't charging, Awake releases its lid holds at 20% and resumes
+them above 25%. **Below 10%, Awake releases all its holds**, including **Keep
+display on**, so macOS can sleep normally. This applies in every mode, even during
+agent turns, timers and commands. Awake keeps your selections, leaves commands
+running and lets timers count down. Other apps can still prevent sleep.
+
+With the lid open, **Keep display on** can stay active at 10% on the way down.
+After a drop below 10%, it waits for the battery to rise above 10%. Charging
 clears both battery limits. Connecting a charger without charging does not.
-The display follows the same temperature and thermal protections as the Mac.
+All holds pause at a battery temperature of 40 °C until it falls below 36 °C,
+or while thermal pressure is high or critical. A missing reading does not clear
+an existing battery or temperature pause.
+
 macOS can still force sleep at critical battery. Power changes are logged to
 `~/Library/Logs/awake.log`. macOS 27 no longer reports the battery temperature
 to apps, so Awake reads the hottest of the battery's SMC sensors instead.
@@ -125,8 +134,8 @@ Add this repository's `bin/` directory to PATH, or call
 
 | Command | Description |
 | --- | --- |
-| `awake run -- <command>` | Keep the Mac running while the command runs; pass through Ctrl-C and its exit code. |
-| `awake for 90m` | Keep it running for a duration, such as `90s`, `2h` or `1h30m`. |
+| `awake run -- <command>` | Request a hold while the command runs and pass through Ctrl-C and its exit code. |
+| `awake for 90m` | Request a timed hold, such as `90s`, `90m`, `2h` or `1h30m`. |
 | `awake stop` | End every `run` and `for` hold. |
 | `awake set off\|auto\|on` | Choose Off, While agents work or Always. |
 | `awake status` | Show mode, lid sleep, Awake's display hold, other requests, battery and thermal state. |

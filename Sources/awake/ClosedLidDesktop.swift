@@ -59,7 +59,6 @@ struct LidState {
         if !interactive {
             releaseFallback()
             lastAttempt = nil
-            hardware.endWake()
         }
         if opening { wakeTime = nil }
         guard interactive || original != nil else { return false }
@@ -83,11 +82,17 @@ struct LidState {
                 }
                 if now - since < 0.75 { return false }
             }
+            // A working open desktop ends this closure's retry window.
+            if !closed { lastAttempt = nil }
             releaseFallback()
             return false
         }
         replacementSince = nil
-        if closed, let virtual, screens.active.contains(virtual) { return false }
+        if closed, let virtual, screens.active.contains(virtual) {
+            // The regular display assertion now keeps this desktop usable.
+            hardware.endWake()
+            return false
+        }
         guard let wakeTime else {
             if !hardware.wakeDisplay() { error = "macOS couldn’t wake the display" }
             self.wakeTime = now
@@ -111,6 +116,7 @@ struct LidState {
     }
 
     private func releaseFallback() {
+        hardware.endWake()
         if virtual != nil { hardware.removeVirtualDisplay() }
         virtual = nil
         wakeTime = nil

@@ -18,6 +18,7 @@ import Testing
         let fixture = #"""
         enum System {
             static var flag = true, closed = true, immediate = false
+            static var reading: Battery?
             static var problem: String? = nil
             static var calls = 0, sleeps = 0
             static func rootDomain() -> (sleepDisabled: Bool, lidClosed: Bool) { (flag, closed) }
@@ -35,9 +36,7 @@ import Testing
                 return nil
             }
             static func bootSession() -> String { "boot" }
-            static func battery() -> Battery? {
-                Battery(level: 80, charging: false, external: false, temperature: 30)
-            }
+            static func battery() -> Battery? { reading }
             static func thermal() -> Thermal { .nominal }
         }
         enum Proc {
@@ -95,7 +94,9 @@ import Testing
         }
         func reset() {
             System.flag = true; System.closed = true; System.immediate = false
+            System.reading = Battery(level: 80, charging: false, external: false, temperature: 30)
             System.problem = nil; System.calls = 0; System.sleeps = 0
+            Store.displayOn = false
             Store.selected = ModeState(mode: .off)
             Store.saved = Status(awake: true, flag: true, loggedAt: Date().timeIntervalSince1970)
             Store.logs = []
@@ -145,6 +146,45 @@ import Testing
         System.immediate = true
         Reconcile.run(); Reconcile.run()
         check("immediate release sleeps once", System.sleeps == 1 && System.calls == 1)
+
+        reset()
+        Store.selected = ModeState(mode: .on)
+        Store.displayOn = true
+        System.closed = false; System.immediate = true
+        System.reading = Battery(level: 9, charging: false, external: true, temperature: nil)
+        Reconcile.run(); Reconcile.run()
+        check("a connected charger alone cannot keep either hold at 9%",
+              !System.flag && !Snapshot.take().decision.displayAwake && System.calls == 1)
+        check("an open lid never requests sleep", System.sleeps == 0)
+        System.reading = nil
+        Reconcile.run()
+        System.reading = Battery(level: 10, charging: false, external: true, temperature: nil)
+        Reconcile.run()
+        check("the persisted display pause survives a missing sample and a bounce to 10%",
+              !Snapshot.take().decision.displayAwake && Store.displayOn)
+        System.reading?.level = 11
+        Reconcile.run()
+        check("only the display resumes at 11%", !System.flag && Snapshot.take().decision.displayAwake)
+        System.reading?.charging = true
+        Reconcile.run()
+        check("charging restores Always without changing the selections", System.flag && Store.selected.mode == .on && Store.displayOn)
+        System.closed = true; System.reading?.charging = false; System.immediate = false
+        Reconcile.run()
+        check("a pending low battery release cannot request sleep early", System.sleeps == 0 && System.flag)
+        System.flag = false
+        Reconcile.run(); Reconcile.run()
+        check("an observed closed lid release at low battery requests sleep once", System.sleeps == 1)
+
+        reset()
+        Store.selected = ModeState(mode: .on)
+        System.flag = false; System.problem = "reply lost"
+        Reconcile.run(); Reconcile.run()
+        check("repeated failed enables back off", System.calls == 1)
+        // The helper actually enabled the flag after the caller timed out. Power has since dropped.
+        System.flag = true; System.problem = nil; System.immediate = true
+        System.reading?.level = 9
+        Reconcile.run(); Reconcile.run()
+        check("a failed enable never delays a safety release", !System.flag && System.calls == 2 && System.sleeps == 1)
 
         reset()
         Reconcile.run()

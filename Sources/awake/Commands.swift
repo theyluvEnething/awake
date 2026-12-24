@@ -3,8 +3,8 @@ import AppKit
 enum Commands {
     static let usage = """
         usage: awake set off|auto|on   choose \(Format.mode(.off)), \(Format.mode(.auto)) or \(Format.mode(.on))
-               awake run -- <command>  keep the Mac running while the command runs, in any mode
-               awake for 90m           keep it running for 90s, 90m, 2h or 1h30m, in any mode
+               awake run -- <command>  request a hold while the command runs, in any mode
+               awake for 90m           request a hold for 90s, 90m, 2h or 1h30m, in any mode
                awake stop              end every run and for hold
                awake status            show what Awake sees and decides
                awake reconcile         apply the decision now (launchd runs this every 30 seconds)
@@ -12,6 +12,8 @@ enum Commands {
         modes: off   \(Format.mode(.off)): \(Format.explain(.off))
                auto  \(Format.mode(.auto)): \(Format.explain(.auto))
                on    \(Format.mode(.on)): \(Format.explain(.on))
+
+        \(Format.guards)
         """
 
     /// `awake set off|auto|on`
@@ -49,7 +51,7 @@ enum Commands {
             Store.setLease("for-" + String(UInt64(now * 1000), radix: 36), Lease(started: now, until: now + seconds))
             return Reconcile.run(locked: true)
         } ?? nil
-        print("Keeping the Mac running until \(Date(timeIntervalSince1970: now + seconds).formatted(date: .omitted, time: .shortened)). awake stop ends it sooner.")
+        if status != nil { print("Timer set until \(Format.clock(now + seconds)). awake stop ends it sooner.") }
         report(status)
         return 0
     }
@@ -136,8 +138,9 @@ enum Commands {
         if d.menuQuit { rows.append(("Menu", "Quit, reopen Awake to resume your preferences")) }
         rows.append(("T3 Code", T3Monitor.read().summary))
         rows.append(("Invariance Work", WorkMonitor.read().summary))
+        let label = d.pause != nil || d.released ? "Paused requests" : "Holds"
         for (i, hold) in (holds.isEmpty ? ["None"] : holds).enumerated() {
-            rows.append((i == 0 ? "Holds" : "", hold))
+            rows.append((i == 0 ? label : "", hold))
         }
         for request in DisplaySleep.otherRequests() {
             rows.append(("Other app", "\(request.app) · \(request.target) idle sleep"))

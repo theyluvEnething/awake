@@ -34,7 +34,8 @@ struct Snapshot: Sendable {
     static func alive(_ kind: LeaseKind, _ lease: Lease,
                       processInfo: (Int32) -> Proc.Info? = Proc.info,
                       workBundleIdentifier: (Int32) -> String? = WorkMonitor.runningBundleIdentifier) -> Bool {
-        guard let pid = lease.pid, pid > 0 else { return lease.agent != "work" }
+        // Commands have no time limit. Without their owner they could keep the Mac awake forever.
+        guard let pid = lease.pid, pid > 0 else { return kind != .run && lease.agent != "work" }
         guard let process = processInfo(pid) else { return false }
         switch kind {
         case .agent:
@@ -97,7 +98,8 @@ enum Reconcile {
 
         if d.awake != flag {
             if !d.awake && pendingSleep == nil { pendingSleep = sleepAfterRelease }
-            if waiting(previous?.flagFailedAt) {
+            // A lost reply can be followed by a late flag change. Never delay the opposite request.
+            if previous?.awake == d.awake && waiting(previous?.flagFailedAt) {
                 error = previous?.error
                 flagFailedAt = previous?.flagFailedAt
             } else {

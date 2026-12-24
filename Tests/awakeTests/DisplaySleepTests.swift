@@ -51,7 +51,7 @@ import Testing
                             keepDisplayOn: true)
         display.update(Policy.decide(inputs).displayAwake)
         #expect(DisplaySleep.held(by: getpid()))
-        for (level, thermal, held) in [(5, Thermal.nominal, false), (10, .nominal, false),
+        for (level, thermal, held) in [(9, Thermal.nominal, false), (10, .nominal, false),
                                        (11, .nominal, true), (11, .critical, false), (11, .fair, true)] {
             inputs.battery = Battery(level: level, charging: false, external: false, temperature: 30)
             inputs.thermal = thermal

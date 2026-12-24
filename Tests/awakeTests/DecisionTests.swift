@@ -113,6 +113,17 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         #expect(d.expired.sorted() == ["for-x", "run-321"])
     }
 
+    @Test(arguments: [nil, 0, -1] as [Int32?])
+    func aCommandWithoutAnOwnerCannotHoldTheMacIndefinitely(_ pid: Int32?) {
+        var orphan = run
+        orphan.lease.pid = pid
+        orphan.pidAlive = Snapshot.alive(.run, orphan.lease)
+        let d = Policy.decide(inputs(.off, leases: [orphan]))
+        #expect(!d.awake && d.expired == [orphan.name])
+        #expect(Snapshot.alive(.timer, timer.lease))
+        #expect(Snapshot.alive(.agent, Lease(agent: "codex", started: now)))
+    }
+
     @Test func menuQuitEndsOnlyTheQuickTimer() {
         var quick = timer
         quick.name = "for-quick-timer"
@@ -136,6 +147,24 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 
 @Suite struct Guarding {
     let working = [agent("a", lastSeen: now - 5)]
+
+    @Test(arguments: Mode.allCases, [false, true])
+    func belowTenReleasesEveryHoldWithoutCancellingRequests(_ mode: Mode, external: Bool) {
+        let jobs = CommandsAndTimers()
+        var quick = jobs.timer
+        quick.name = QuickTimer.name
+        var i = inputs(mode, leases: working + [jobs.run, jobs.timer, quick], keepDisplayOn: true)
+        let requested = Policy.decide(i).holds
+        i.battery = Battery(level: 9, charging: false, external: external, temperature: nil)
+        for closed in [false, true] {
+            i.lidClosed = closed
+            let d = Policy.decide(i)
+            #expect(!d.awake && !d.interactive && !d.displayAwake)
+            #expect(d.pause == .battery(9))
+            #expect(d.holds == requested && d.expired.isEmpty)
+            #expect(d.mode == mode && d.keepDisplayOn)
+        }
+    }
 
     @Test func batteryGuardTreatsAnAttachedChargerThatIsNotChargingAsBattery() {
         let plugged = Battery(level: 20, charging: false, external: true, temperature: 30)
@@ -323,14 +352,32 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 
     @Test func displayResumesAboveTenOrWhenActuallyCharging() {
         var i = inputs(.on, keepDisplayOn: true)
-        for (level, charging, held) in [(6, false, true), (5, false, false), (3, false, false),
-                                        (10, false, false), (11, false, true), (4, false, false),
-                                        (4, true, true), (5, false, false)] {
+        for (level, charging, held) in [(11, false, true), (10, false, true), (9, false, false),
+                                        (10, false, false), (9, false, false), (11, false, true),
+                                        (6, false, false), (4, true, true), (9, false, false)] {
             i.battery = Battery(level: level, charging: charging, external: true, temperature: 30)
             let d = Policy.decide(i)
             #expect(d.keepDisplayOn)
-            #expect(d.displayAwake == held)
+            #expect(d.displayAwake == held, "\(level)%, charging \(charging)")
             #expect(d.awake == charging)
+            i.guards = d.guards
+        }
+    }
+
+    @Test func missingBatteryPreservesBothLimitsAndEachRecoversIndependently() {
+        var i = inputs(.on, keepDisplayOn: true)
+        i.battery?.level = 9
+        i.guards = Policy.decide(i).guards
+        i.battery = nil
+        let missing = Policy.decide(i)
+        #expect(missing.pause == .sensorUnavailable && missing.displayPause == .sensorUnavailable)
+        #expect(!missing.awake && !missing.displayAwake)
+        i.guards = missing.guards
+        for (level, awake, display) in [(10, false, false), (11, false, true), (20, false, true),
+                                        (25, false, true), (26, true, true)] {
+            i.battery = Battery(level: level, charging: false, external: true, temperature: 30)
+            let d = Policy.decide(i)
+            #expect(d.awake == awake && d.displayAwake == display, "\(level)%")
             i.guards = d.guards
         }
     }

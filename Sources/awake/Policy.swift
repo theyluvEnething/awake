@@ -201,8 +201,8 @@ enum Policy {
     static let tombstoneLife: Double = 10 * 60
     static let lowBattery = 20
     static let batteryResume = 25
-    static let displayLow = 5
-    static let displayResume = 10
+    /// Pause below this level. Once paused, a bounce back to exactly 10% isn't a recovery.
+    static let displayLimit = 10
     static let hot = 40.0
     static let coolResume = 36.0
     static let lowPower = 1
@@ -261,7 +261,7 @@ enum Policy {
         d.guards = i.guards
         if let b = i.battery {
             d.guards.battery = !b.charging && (b.level <= lowBattery || (i.guards.battery && b.level <= batteryResume))
-            d.guards.displayBattery = !b.charging && (b.level <= displayLow || (i.guards.displayBattery == true && b.level <= displayResume))
+            d.guards.displayBattery = !b.charging && (b.level < displayLimit || (i.guards.displayBattery == true && b.level == displayLimit))
             if let t = b.temperature {
                 d.guards.heat = t >= hot || (i.guards.heat && t >= coolResume)
             }

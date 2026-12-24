@@ -90,13 +90,22 @@ enum LocalTurns {
     /// period as Claude/Codex hooks; a long-running turn is renewed even during quiet model thinking.
     static func changes(agent: String, sessions: [Session], existing: [(name: String, lease: Lease)], now: Double)
         -> [(name: String, lease: Lease)] {
-        let names = Set(sessions.map { Store.leaseName(agent: agent, session: $0.id) })
-        var edits = sessions.map { session in
-            (name: Store.leaseName(agent: agent, session: session.id),
-             lease: Lease(agent: agent, sessionId: session.id, pid: session.pid, project: session.project,
-                          started: session.started, lastSeen: now))
+        var running: [String: Lease] = [:]
+        for (name, lease) in existing where name.hasPrefix(agent + "-") && lease.isRunning {
+            running[name] = lease
         }
-        for (name, lease) in existing where name.hasPrefix(agent + "-") && !names.contains(name) && lease.isRunning {
+        var edits: [(name: String, lease: Lease)] = []
+        for session in sessions {
+            let name = Store.leaseName(agent: agent, session: session.id)
+            let old = running.removeValue(forKey: name)
+            var lease = Lease(agent: agent, sessionId: session.id, pid: session.pid, project: session.project,
+                              started: session.started, lastSeen: old?.lastSeen)
+            // Check every poll, but renew an unchanged turn just once a minute, well before expiry.
+            if lease == old, let seen = lease.lastSeen, (0..<60).contains(now - seen) { continue }
+            lease.lastSeen = now
+            edits.append((name, lease))
+        }
+        for (name, lease) in running {
             var ended = lease
             ended.endedAt = now
             edits.append((name, ended))
@@ -109,7 +118,7 @@ enum LocalTurns {
         let existing = Store.leases()
         for (agent, state) in [("t3", T3Monitor.read()), ("work", WorkMonitor.read())] {
             let edits = changes(agent: agent, sessions: state.sessions, existing: existing, now: now)
-            for (name, lease) in edits where lease != Store.lease(name) { Store.setLease(name, lease) }
+            for (name, lease) in edits { Store.setLease(name, lease) }
         }
     }
 

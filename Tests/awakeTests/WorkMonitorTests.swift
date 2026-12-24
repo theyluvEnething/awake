@@ -58,6 +58,25 @@ struct WorkMonitorTests {
         #expect(WorkMonitor.read(base: base, process: process).problem != nil)
     }
 
+    @Test(arguments: ["work", "t3"])
+    func quietTurnsRenewOnceAMinuteButChangesAreImmediate(agent: String) throws {
+        let session = LocalTurns.Session(id: "quiet", project: nil, started: 100, pid: 123)
+        let first = try #require(LocalTurns.changes(agent: agent, sessions: [session], existing: [], now: 100).first)
+        let polls = stride(from: 105, through: 160, by: 5).flatMap { time in
+            LocalTurns.changes(agent: agent, sessions: [session], existing: [first], now: Double(time))
+        }
+        #expect(polls.compactMap(\.lease.lastSeen) == [160])
+        let ended = try #require(LocalTurns.changes(agent: agent, sessions: [], existing: [first], now: 105).first)
+        #expect(ended.lease.endedAt == 105)
+        let resumed = LocalTurns.changes(agent: agent, sessions: [session], existing: [ended], now: 110)
+        #expect(resumed.first?.lease.isRunning == true)
+        var replacement = session
+        replacement.pid = 456
+        replacement.started = 110
+        let changed = LocalTurns.changes(agent: agent, sessions: [replacement], existing: [first], now: 115)
+        #expect(changed.first?.lease.pid == 456 && changed.first?.lease.started == 110)
+    }
+
     @Test func workLeaseRejectsUnrelatedAndReusedPids() {
         let lease = Lease(agent: "work", pid: 123, started: 200)
         let process = Proc.Info(pid: 123, ppid: 1, name: "work", started: 100)

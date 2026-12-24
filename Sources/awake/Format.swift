@@ -152,9 +152,10 @@ enum Format {
     static func paused(_ pause: Pause) -> String { "Paused: \(Self.pause(pause))" }
 
     /// When the guards pause, under the power rows in Settings.
-    static let guards = "When not charging, lid protection pauses at \(Policy.lowBattery)% and resumes above \(Policy.batteryResume)%. "
-        + "Keep display on with the lid open pauses at \(Policy.displayLow)% and resumes above \(Policy.displayResume)%. Charging clears both battery limits. "
-        + "Both pause at \(Int(Policy.hot)) °C until below \(Int(Policy.coolResume)) °C, or while thermal pressure is high or critical."
+    static let guards = "When the battery isn’t charging, Awake releases lid holds at \(Policy.lowBattery)% and resumes them above \(Policy.batteryResume)%. "
+        + "Below \(Policy.displayLimit)%, Awake releases all holds, including Keep display on, so macOS can sleep normally. "
+        + "Keep display on can resume above \(Policy.displayLimit)% with the lid open. Charging clears both limits. Plugging in alone doesn’t. "
+        + "All holds pause at \(Int(Policy.hot)) °C until below \(Int(Policy.coolResume)) °C, or while thermal pressure is high or critical."
 
     // MARK: Setup
 
