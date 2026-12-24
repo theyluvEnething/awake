@@ -40,6 +40,10 @@ import Testing
         enum T3Monitor {
             static func server() -> Proc.Info? { nil }
         }
+        enum WorkMonitor {
+            static let bundleIdentifier = "co.invariance.work"
+            static func runningBundleIdentifier(_ pid: Int32) -> String? { nil }
+        }
         enum LocalTurns {
             static func synchronize(now: Double) {}
         }

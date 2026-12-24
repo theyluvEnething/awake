@@ -3,13 +3,19 @@ import AppKit
 /// Work's optional idle-sleep assertion is off by default. Its turn ledger also covers quiet
 /// generations. Limit it to primary turns started by this app instance, never a crashed predecessor.
 enum WorkMonitor {
+    static let bundleIdentifier = "co.invariance.work"
     static let accounts = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Application Support/Invariance/Work/accounts")
 
     static func process() -> Proc.Info? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "co.invariance.work")
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
             .first(where: { !$0.isTerminated }) else { return nil }
         return Proc.info(app.processIdentifier)
+    }
+
+    static func runningBundleIdentifier(_ pid: Int32) -> String? {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+        return app.bundleIdentifier
     }
 
     static func read(base: URL = accounts, process: Proc.Info? = process()) -> LocalTurns.State {

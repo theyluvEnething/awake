@@ -31,15 +31,18 @@ struct Snapshot: Sendable {
         }
     }
 
-    /// A pid can be reused, so an agent's must still belong to claude or codex, and a command's must
-    /// still be the `awake run` process that wrote the lease.
-    private static func alive(_ kind: LeaseKind, _ lease: Lease) -> Bool {
-        guard let pid = lease.pid, pid > 0 else { return true }
-        guard let process = Proc.info(pid) else { return false }
+    /// A pid can be reused, so check the process identity expected by the lease.
+    static func alive(_ kind: LeaseKind, _ lease: Lease,
+                      processInfo: (Int32) -> Proc.Info? = Proc.info,
+                      workBundleIdentifier: (Int32) -> String? = WorkMonitor.runningBundleIdentifier) -> Bool {
+        guard let pid = lease.pid, pid > 0 else { return lease.agent != "work" }
+        guard let process = processInfo(pid) else { return false }
         switch kind {
         case .agent:
             if lease.agent == "t3" { return T3Monitor.server()?.pid == pid }
-            if lease.agent == "work" { return process.name == "work" && process.started <= lease.started }
+            if lease.agent == "work" {
+                return process.started <= lease.started && workBundleIdentifier(pid) == WorkMonitor.bundleIdentifier
+            }
             return process.name == lease.agent
         case .run: return abs(process.started - lease.started) < 2
         case .timer: return true

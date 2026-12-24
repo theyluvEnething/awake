@@ -4,7 +4,8 @@ import Testing
 @testable import awake
 
 struct WorkMonitorTests {
-    @Test func onlyCurrentPrimaryWorkTurnsRenewThenEnterGrace() throws {
+    @Test(arguments: ["invariance-work", "work"])
+    func onlyCurrentPrimaryWorkTurnsHoldThenEnterGrace(executable: String) throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "awake-work-\(UUID())")
         let account = base.appending(path: "account")
         try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
@@ -25,7 +26,7 @@ struct WorkMonitorTests {
                 ('child','child','2026-01-01T00:02:00Z',NULL,'inProgress');
             """
         try #require(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK)
-        let process = Proc.Info(pid: 123, ppid: 1, name: "work", started: 1_767_225_600)
+        let process = Proc.Info(pid: 123, ppid: 1, name: executable, started: 1_767_225_600)
         let now = process.started + 3600
         #expect(WorkMonitor.read(base: base, process: nil).sessions.isEmpty)
         let state = WorkMonitor.read(base: base, process: process)
@@ -35,6 +36,16 @@ struct WorkMonitorTests {
         let active = try #require(edits.first)
         #expect(active.name == "work-current")
         #expect(active.lease.lastSeen == now && active.lease.started < now - 3500)
+        let kind = try #require(LeaseKind(fileName: active.name))
+        let alive = Snapshot.alive(kind, active.lease,
+                                   processInfo: { $0 == process.pid ? process : nil },
+                                   workBundleIdentifier: { $0 == process.pid ? "co.invariance.work" : nil })
+        let inputs = Inputs(now: now, boot: "boot", mode: ModeState(mode: .auto),
+                            leases: [LeaseEntry(name: active.name, kind: kind, lease: active.lease, pidAlive: alive)],
+                            battery: nil, thermal: .nominal, guards: Guards(), releaseUntil: nil, lidClosed: true)
+        let decision = Policy.decide(inputs)
+        #expect(decision.holds.map(\.name) == ["work-current"])
+        #expect(decision.expired.isEmpty)
         try #require(sqlite3_exec(db, "UPDATE turns SET finished_at='2026-01-01T01:00:01Z'", nil, nil, nil) == SQLITE_OK)
         let done = WorkMonitor.read(base: base, process: process)
         #expect(done.sessions.isEmpty)
@@ -44,5 +55,21 @@ struct WorkMonitorTests {
         #expect(changes.first?.lease.endedAt == now + 5)
         try #require(sqlite3_exec(db, "DROP TABLE segments", nil, nil, nil) == SQLITE_OK)
         #expect(WorkMonitor.read(base: base, process: process).problem != nil)
+    }
+
+    @Test func workLeaseRejectsUnrelatedAndReusedPids() {
+        let lease = Lease(agent: "work", pid: 123, started: 200)
+        let process = Proc.Info(pid: 123, ppid: 1, name: "work", started: 100)
+        let replacement = Proc.Info(pid: 123, ppid: 1, name: "work", started: 300)
+
+        #expect(!Snapshot.alive(.agent, lease, processInfo: { _ in process },
+                                workBundleIdentifier: { _ in "other.bundle" }))
+        #expect(!Snapshot.alive(.agent, lease, processInfo: { _ in process },
+                                workBundleIdentifier: { _ in nil }))
+        #expect(!Snapshot.alive(.agent, lease, processInfo: { _ in replacement },
+                                workBundleIdentifier: { _ in "co.invariance.work" }))
+        #expect(!Snapshot.alive(.agent, lease, processInfo: { _ in nil },
+                                workBundleIdentifier: { _ in "co.invariance.work" }))
+        #expect(!Snapshot.alive(.agent, Lease(agent: "work", started: 200)))
     }
 }
