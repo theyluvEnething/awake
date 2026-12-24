@@ -90,7 +90,8 @@ struct SettingsView: View {
                     Text(model.displayAwake && !s.flag && d.mode == .off && d.pause == nil ? "Display stays on" : Format.lidStatus(s))
                         .font(.system(size: 17, weight: .semibold))
                         .lineLimit(2)
-                    Text(s.flag ? "Your Mac stays awake with the lid closed." : "Your Mac can sleep when you close the lid.")
+                    Text(s.flag && d.interactive ? "The lid can close without locking your Mac. Lock it manually for privacy."
+                         : s.flag ? "Your Mac stays awake with the lid closed." : "Your Mac can sleep when you close the lid.")
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.secondaryInk)
                 }
@@ -146,7 +147,7 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: Binding(get: { d.keepDisplayOn }, set: setKeepDisplayOn)) {
                     Row("Keep display on", detail: d.displayPause.map(Format.paused)
-                        ?? "Prevents idle dimming and locking while the lid is open.")
+                        ?? "Prevents idle dimming with the lid open, even when no mode is active.")
                 }
             }
 
@@ -177,7 +178,7 @@ struct SettingsView: View {
                     Row("Battery", value: Format.battery(battery))
                 }
                 Row("Thermal state", value: Format.thermal(s.inputs.thermal))
-                if s.savedEnergy != nil { Row("Low Power", value: Format.lowPower(setByAwake: true)) }
+                if let saved = s.savedEnergy { Row("Energy mode", value: "Restoring " + Format.energyMode(saved)) }
                 DisclosureGroup("Battery and heat protections") {
                     Text(Format.guards)
                         .fixedSize(horizontal: false, vertical: true)

@@ -81,6 +81,11 @@
 			path = "Sources/awake-helper";
 			sourceTree = "<group>";
 		};
+		F00000000000000000000014 /* DisplaySupport */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Sources/DisplaySupport;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -93,6 +98,7 @@
 			isa = PBXGroup;
 			children = (
 				F00000000000000000000008 /* awake */,
+				F00000000000000000000014 /* DisplaySupport */,
 				F00000000000000000000009 /* awake-helper */,
 				F00000000000000000000002 /* HelperProtocol.swift */,
 				F00000000000000000000011 /* App */,
@@ -134,7 +140,7 @@
 			);
 			buildRules = ();
 			dependencies = (D00000000000000000000002, );
-			fileSystemSynchronizedGroups = (F00000000000000000000008 /* awake */, );
+			fileSystemSynchronizedGroups = (F00000000000000000000008 /* awake */, F00000000000000000000014 /* DisplaySupport */, );
 			name = Awake;
 			packageProductDependencies = (S00000000000000000000002 /* Sparkle */, );
 			productName = Awake;
@@ -241,6 +247,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/DisplaySupport/include/DisplaySupport.h;
 				EXECUTABLE_NAME = awake;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -258,6 +266,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/DisplaySupport/include/DisplaySupport.h;
 				EXECUTABLE_NAME = awake;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;

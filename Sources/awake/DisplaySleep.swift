@@ -49,7 +49,7 @@ final class DisplaySleep {
 
     private(set) var assertion: IOPMAssertionID?
     private(set) var error: String?
-    private var ended = false
+    private(set) var ended = false
     var active: Bool { assertion != nil }
 
     /// Once logout or quit starts, an outstanding refresh must not acquire another assertion.
@@ -76,7 +76,7 @@ final class DisplaySleep {
             if result == kIOReturnSuccess { assertion = nil }
         }
         error = result == kIOReturnSuccess ? nil : on
-            ? "couldn't keep the display on; turn Keep display on off and on to try again"
+            ? "couldn't keep the display on. Reopen Awake to try again"
             : "couldn't restore display sleep; quit and reopen Awake"
     }
 

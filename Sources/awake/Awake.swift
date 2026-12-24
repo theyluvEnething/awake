@@ -28,6 +28,7 @@ enum Awake {
             exit(Commands.status())
         case "reconcile":
             Reconcile.run()
+            Commands.ensureMenu()
             exit(0)
         case "help", "-h", "--help":
             print(Commands.usage)

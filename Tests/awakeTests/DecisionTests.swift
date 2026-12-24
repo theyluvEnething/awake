@@ -236,14 +236,62 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
 }
 
 @Suite struct DisplayPolicyTests {
-    @Test(arguments: [Mode.off, .auto, .on])
-    func displayHoldIsIndependentOfTheLidMode(_ mode: Mode) {
+    @Test(arguments: [Mode.off, .auto])
+    func theOpenDisplayPreferenceStillWorksWithoutAnActiveMode(_ mode: Mode) {
         let withoutDisplay = Policy.decide(inputs(mode))
         let withDisplay = Policy.decide(inputs(mode, keepDisplayOn: true))
         #expect(!withoutDisplay.displayAwake)
         #expect(withDisplay.displayAwake)
         #expect(withDisplay.awake == withoutDisplay.awake)
         #expect(withDisplay.holds == withoutDisplay.holds)
+    }
+
+    @Test(arguments: [Mode.auto, .on], [false, true])
+    func activeModesKeepTheDesktopOnWithEitherLidPosition(_ mode: Mode, _ external: Bool) {
+        var i = inputs(mode, leases: [agent("a", lastSeen: now - 1)],
+                       battery: Battery(level: 78, charging: false, external: external, temperature: 30))
+        for preference in [false, true] {
+            i.keepDisplayOn = preference
+            for closed in [false, true, false] {
+                i.lidClosed = closed
+                let d = Policy.decide(i)
+                #expect(d.awake && d.displayAwake)
+                #expect(d.displayPause == nil)
+                #expect(d.keepDisplayOn == preference)
+            }
+        }
+    }
+
+    @Test func closedDesktopFollowsTheLastAgentThroughGraceButNotAnUnrelatedTimer() {
+        var i = inputs(.auto, leases: [agent("a", lastSeen: now - 90, endedAt: now - 59),
+                                      CommandsAndTimers().timer], keepDisplayOn: true)
+        i.lidClosed = true
+        #expect(Policy.decide(i).displayAwake)
+        i.now += 1
+        #expect(Policy.decide(i).awake)
+        #expect(!Policy.decide(i).displayAwake)
+        i.mode = ModeState(mode: .off)
+        #expect(!Policy.decide(i).displayAwake)
+    }
+
+    @Test func closedDesktopFollowsSystemGuardsEvenWithTheSeparateDisplaySwitchOn() {
+        var i = inputs(.on, keepDisplayOn: true)
+        i.lidClosed = true
+        i.battery?.level = 20
+        #expect(!Policy.decide(i).displayAwake)
+        i.battery?.charging = true
+        #expect(Policy.decide(i).displayAwake)
+        i.battery?.temperature = 40
+        #expect(!Policy.decide(i).displayAwake)
+        i.battery?.temperature = 30
+        i.thermal = .serious
+        #expect(!Policy.decide(i).displayAwake)
+        i.thermal = .nominal
+        i.releaseUntil = now + 30
+        #expect(!Policy.decide(i).displayAwake)
+        i.releaseUntil = nil
+        i.quitBoot = i.boot
+        #expect(!Policy.decide(i).displayAwake)
     }
 
     @Test(arguments: [
@@ -326,34 +374,6 @@ private func inputs(_ mode: Mode = .auto, leases: [LeaseEntry] = [],
         let d = Policy.decide(inputs(.on))
         #expect(d.awake)
         #expect(d.holds.map(\.kind) == [.on])
-    }
-}
-
-@Suite struct EnergyMode {
-    @Test(arguments: [
-        (wantLow: true, saved: nil, current: 0, want: EnergyAction.lower(save: 0)),
-        (wantLow: true, saved: nil, current: 2, want: .lower(save: 2)),
-        (wantLow: true, saved: nil, current: 1, want: .none),
-        (wantLow: true, saved: nil, current: nil, want: .none),
-        (wantLow: true, saved: 0, current: 1, want: .none),
-        (wantLow: false, saved: 0, current: 1, want: .restore(0)),
-        (wantLow: false, saved: 2, current: 1, want: .restore(2)),
-        (wantLow: false, saved: 0, current: 2, want: .keep),
-        (wantLow: false, saved: 0, current: nil, want: .none),
-        (wantLow: false, saved: nil, current: 1, want: .none),
-    ] as [(wantLow: Bool, saved: Int?, current: Int?, want: EnergyAction)])
-    func savesLowersAndRestoresUnlessTheUserChangedIt(wantLow: Bool, saved: Int?, current: Int?, want: EnergyAction) {
-        #expect(Policy.energyPlan(wantLow: wantLow, saved: saved, current: current) == want)
-    }
-
-    @Test(arguments: [
-        (wantLow: true, saved: nil, needs: true),
-        (wantLow: true, saved: 0, needs: false),
-        (wantLow: false, saved: 0, needs: true),
-        (wantLow: false, saved: nil, needs: false),
-    ] as [(wantLow: Bool, saved: Int?, needs: Bool)])
-    func readsTheCurrentModeOnlyWhenItMightAct(wantLow: Bool, saved: Int?, needs: Bool) {
-        #expect(Policy.energyNeedsCurrent(wantLow: wantLow, saved: saved) == needs)
     }
 }
 

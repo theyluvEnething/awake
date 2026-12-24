@@ -75,7 +75,6 @@ enum Store {
     }
 
     static func savedEnergy() -> Int? { read(SavedEnergy.self, "energy")?.battery }
-    static func saveEnergy(_ mode: Int) { write(SavedEnergy(battery: mode), "energy") }
     static func forgetEnergy() { remove(dir.appending(path: "energy")) }
 
     /// Until when, and in which boot, logout or uninstall keep the flag off.

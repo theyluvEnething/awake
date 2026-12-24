@@ -8,12 +8,11 @@ struct Snapshot: Sendable {
     var flag: Bool
     var lidClosed: Bool
     var status: Status?
-    /// The battery energy mode awake saved before switching to Low Power.
+    /// An outstanding Low Power override from an older version of Awake.
     var savedEnergy: Int?
 
-    static func take() -> Snapshot {
+    static func take(root: (sleepDisabled: Bool, lidClosed: Bool) = System.rootDomain()) -> Snapshot {
         let status = Store.status()
-        let root = System.rootDomain()
         let release = Store.release()
         let inputs = Inputs(now: Date().timeIntervalSince1970, boot: System.bootSession(), mode: Store.mode(),
                             leases: leaseEntries(), battery: System.battery(), thermal: System.thermal(),
@@ -21,7 +20,7 @@ struct Snapshot: Sendable {
                             releaseBoot: release?.boot, quitBoot: Store.quitBoot(),
                             keepDisplayOn: Store.keepDisplayOn(), lidClosed: root.lidClosed)
         return Snapshot(inputs: inputs, decision: Policy.decide(inputs), flag: root.sleepDisabled,
-                        lidClosed: root.lidClosed, status: status, savedEnergy: Store.savedEnergy())
+                        lidClosed: inputs.lidClosed, status: status, savedEnergy: Store.savedEnergy())
     }
 
     private static func leaseEntries() -> [LeaseEntry] {
@@ -119,41 +118,21 @@ enum Reconcile {
             }
         }
 
-        // Low Power while the lid is closed on battery and the flag keeps the Mac running.
-        let onBattery = s.inputs.battery.map { !$0.external } ?? false
-        let wantLow = s.lidClosed && onBattery && flag
-        if Policy.energyNeedsCurrent(wantLow: wantLow, saved: s.savedEnergy) {
+        // Only undo an older version's override if the user hasn't changed the mode since.
+        if let saved = s.savedEnergy {
             if waiting(previous?.energyFailedAt) {
                 error = error ?? previous?.error
                 energyFailedAt = previous?.energyFailedAt
-            } else {
-                let current = System.batteryEnergyMode()
-                switch Policy.energyPlan(wantLow: wantLow, saved: s.savedEnergy, current: current) {
-                case .lower(let saved):
-                    Store.saveEnergy(saved)
-                    if let problem = System.setBatteryEnergyMode(Policy.lowPower) {
-                        // The helper may have applied the change before its reply was lost. Keep
-                        // the original mode unless a fresh read proves it is still unchanged.
-                        if System.batteryEnergyMode() == saved { Store.forgetEnergy() }
-                        error = problem
-                        energyFailedAt = now
-                    } else {
-                        Store.log("Low Power on, was \(Format.energyMode(saved))  (lid closed on battery)")
-                    }
-                case .restore(let saved):
-                    if let problem = System.setBatteryEnergyMode(saved) {
-                        error = problem
-                        energyFailedAt = now
-                    } else {
-                        Store.forgetEnergy()
-                        let why = !s.lidClosed ? "lid open" : !onBattery ? "plugged in" : "lid sleep on"
-                        Store.log("Low Power off, \(Format.energyMode(saved)) again  (\(why))")
-                    }
-                case .keep:
+            } else if let current = System.batteryEnergyMode() {
+                if current != Policy.lowPower {
                     Store.forgetEnergy()
-                    Store.log("\(Format.energyMode(current ?? 0)) kept, the energy mode was changed outside Awake")
-                case .none:
-                    break
+                    Store.log("Kept \(Format.energyMode(current)), changed outside Awake")
+                } else if let problem = System.setBatteryEnergyMode(saved) {
+                    error = problem
+                    energyFailedAt = now
+                } else {
+                    Store.forgetEnergy()
+                    Store.log("Restored \(Format.energyMode(saved)) after updating Awake")
                 }
             }
         }
@@ -162,8 +141,14 @@ enum Reconcile {
         // macOS decides about sleep when the lid closes, so releasing the flag with the lid already
         // closed leaves the Mac running. Put it to sleep instead.
         if released && !d.awake && !flag && s.lidClosed && sleepAfterRelease {
-            Store.log("going to sleep  (lid closed)")
-            System.sleepNow()
+            // The lid may have opened or work resumed while the privileged helper was replying.
+            let current = Snapshot.take()
+            let incoming = current.decision.mode == .auto && !current.decision.menuQuit
+                && current.decision.pause == nil && Store.queuedEvents().contains { $0.1.event == .activity }
+            if current.lidClosed && !current.flag && !current.decision.awake && !incoming {
+                Store.log("going to sleep  (lid closed)")
+                System.sleepNow()
+            }
         }
 
         for name in d.expired { Store.removeLease(name) }

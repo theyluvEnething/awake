@@ -57,12 +57,11 @@ the selection. The status line explains what is happening right now.
 - **Keep awake for** starts a 30-minute, one-hour or two-hour timer without changing
   the mode. Add 15 minutes or end it early. Ending the quick timer leaves other
   requests alone. A timer counts down even while protections pause its effect.
-- **Keep display on** prevents idle dimming and automatic locking while the lid is open,
-  independently of the mode. Lock manually before leaving your Mac unattended.
-  Closing the lid releases the display request. Opening it restores the request
-  when the guards allow it. A dot on the cup means the display request is active.
+- **Keep display on** also prevents idle dimming while the lid is open when neither
+  mode is keeping the desktop active. It cannot keep the Mac running with the lid
+  closed on its own. A dot on the cup means the display request is active.
 - **Activity…** opens the larger history window directly. A warning badge on the
-  cup indicates a helper error or a power setting changed outside Awake.
+  cup indicates a helper, display or power setting problem.
 
 - **Hide covered agent apps** in Settings, on by default: Claude and T3 Code keep drawing while
   other apps' windows cover theirs completely, which cost about a third of a CPU core on a
@@ -78,15 +77,33 @@ Settings and `awake status` also show other apps requesting that the Mac or
 display stay awake while idle. Awake leaves those requests alone and does not
 store their names or reasons in its activity history.
 
+### Using the desktop with the lid closed
+
+**While agents work** during an active turn or its grace period and **Always**
+keep the desktop active on battery and AC, even with **Keep display on** unchecked.
+Closing the lid can leave the session unlocked. Lock manually for privacy. Awake
+doesn't unlock a protected session or grant screen recording or input permissions.
+Timers and command-line jobs alone only keep the Mac running.
+
+The menu app saves the built-in panel's brightness before turning it down to zero.
+It restores the previous level when you reopen the lid or the hold ends. If macOS
+removes the only active screen, Awake requests a wake, then tries a temporary
+virtual display. It removes that display as soon as another screen is active,
+the lid opens or the hold ends. These display controls depend on macOS and hardware.
+Check the first closed-lid session on your Mac before relying on remote interaction.
+
+Awake leaves your energy mode, audio output and Wi-Fi settings alone. For an iPhone
+hotspot, choose **Automatic** under **Ask to join hotspots** in Wi-Fi settings
+for [macOS to rejoin when no known network is available](https://support.apple.com/guide/mac-help/mh11935/mac).
+The phone can still disconnect an idle hotspot.
+
 Awake releases its lid-closed holds at 20% battery unless charging, until the battery
 recovers above 25%. It also releases them at 40 °C battery temperature, until
-below 36 °C, and at high or critical thermal state. With the lid closed on
-battery it switches to Low Power and restores your energy mode afterwards.
-Keep display on has its own 5% threshold and resumes above 10%. Actual charging
+below 36 °C, and at high or critical thermal state.
+Keep display on with the lid open has its own 5% threshold and resumes above 10%. Actual charging
 clears both battery limits. Connecting a charger without charging does not.
 The display follows the same temperature and thermal protections as the Mac.
-macOS can still force sleep at critical battery. Awake uses a temporary
-macOS assertion and does not change your display settings. Power changes are logged to
+macOS can still force sleep at critical battery. Power changes are logged to
 `~/Library/Logs/awake.log`. macOS 27 no longer reports the battery temperature
 to apps, so Awake reads the hottest of the battery's SMC sensors instead.
 
@@ -112,7 +129,7 @@ Add this repository's `bin/` directory to PATH, or call
 | `awake for 90m` | Keep it running for a duration, such as `90s`, `2h` or `1h30m`. |
 | `awake stop` | End every `run` and `for` hold. |
 | `awake set off\|auto\|on` | Choose Off, While agents work or Always. |
-| `awake status` | Show mode, lid sleep, Awake's display hold, other requests, battery, thermal state and Low Power. |
+| `awake status` | Show mode, lid sleep, Awake's display hold, other requests, battery and thermal state. |
 
 ## Distribution and permissions
 
@@ -123,7 +140,8 @@ behavior.
 
 The root helper accepts only Awake clients signed by the same development team.
 It runs fixed `pmset -a disablesleep 0|1` and `pmset -b powermode 0|1|2`
-commands. At startup it restores lid sleep, and does the same when the helper
+commands. The energy command is only used to restore an outstanding Low Power
+override from an older release. At startup it restores lid sleep, and does the same when the helper
 is disabled or the app is removed.
 
 Awake is distributed outside the Mac App Store with Developer ID signing and

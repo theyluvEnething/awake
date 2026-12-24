@@ -183,18 +183,16 @@ struct Decision: Equatable, Sendable {
     var expired: [String] = []
 
     var awake: Bool { !holds.isEmpty && pause == nil && !released }
-    var displayAwake: Bool { keepDisplayOn && !released && !menuQuit && displayPause == nil }
+    var interactive: Bool {
+        awake && !menuQuit && holds.contains {
+            switch $0.kind {
+            case .agent, .on: true
+            case .timer, .command: false
+            }
+        }
+    }
+    var displayAwake: Bool { interactive || (keepDisplayOn && !released && !menuQuit && displayPause == nil) }
     var quickTimer: Hold? { holds.first { $0.name == QuickTimer.name } }
-}
-
-enum EnergyAction: Equatable, Sendable {
-    case none
-    /// Save the user's battery energy mode, then switch to Low Power.
-    case lower(save: Int)
-    /// Put back the saved battery energy mode.
-    case restore(Int)
-    /// The user changed the mode meanwhile: keep it and forget the saved one.
-    case keep
 }
 
 enum Policy {
@@ -275,8 +273,10 @@ enum Policy {
             return nil
         }
         if !d.holds.isEmpty { d.pause = pause(lowBattery: d.guards.battery) }
-        if i.keepDisplayOn { d.displayPause = i.lidClosed ? .lidClosed : pause(lowBattery: d.guards.displayBattery == true) }
         d.released = (i.releaseUntil ?? 0) > i.now && (i.releaseBoot ?? i.boot) == i.boot
+        if i.keepDisplayOn && !d.interactive {
+            d.displayPause = i.lidClosed ? .lidClosed : pause(lowBattery: d.guards.displayBattery == true)
+        }
         return d
     }
 
@@ -294,20 +294,6 @@ enum Policy {
             if running || finishing { counts[l.agent ?? "agent", default: 0] += 1 }
         }
         return counts
-    }
-
-    /// Whether `energyPlan` needs the current battery energy mode, which costs a pmset run.
-    static func energyNeedsCurrent(wantLow: Bool, saved: Int?) -> Bool {
-        wantLow ? saved == nil : saved != nil
-    }
-
-    static func energyPlan(wantLow: Bool, saved: Int?, current: Int?) -> EnergyAction {
-        guard let current else { return .none }
-        if wantLow {
-            return saved == nil && current != lowPower ? .lower(save: current) : .none
-        }
-        guard let saved else { return .none }
-        return current == lowPower ? .restore(saved) : .keep
     }
 
     /// "90s", "90m", "2h" or "1h30m" in seconds.

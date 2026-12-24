@@ -3,6 +3,24 @@ import Testing
 @testable import awake
 
 @Suite(.serialized) @MainActor struct DisplaySleepTests {
+    @Test func activeModesKeepOneDisplayAssertionAcrossLidChangesAndReleaseItOnPause() throws {
+        let display = DisplaySleep()
+        defer { display.end() }
+        var inputs = Inputs(now: 100, boot: "boot", mode: ModeState(mode: .on), leases: [],
+                            battery: nil, thermal: .nominal, guards: Guards(), releaseUntil: nil)
+        display.update(Policy.decide(inputs).displayAwake)
+        let id = try #require(display.assertion)
+        inputs.lidClosed = true
+        inputs.mode = ModeState(mode: .auto)
+        inputs.leases = [.init(name: "work-test", kind: .agent, lease: Lease(agent: "work", started: 80, lastSeen: 95),
+                               pidAlive: true)]
+        display.update(Policy.decide(inputs).displayAwake)
+        #expect(display.assertion == id && DisplaySleep.held(by: getpid()))
+        inputs.thermal = .serious
+        display.update(Policy.decide(inputs).displayAwake)
+        #expect(!DisplaySleep.held(by: getpid()))
+    }
+
     @Test func inspectorExcludesAwakeAndFollowsLiveSystemAndDisplayRequests() throws {
         let display = DisplaySleep()
         display.update(true)

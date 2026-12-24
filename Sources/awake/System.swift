@@ -90,6 +90,10 @@ enum System {
         _ = run("/usr/bin/pmset", ["sleepnow"])
     }
 
+    static func startMenu() -> Bool {
+        run("/bin/launchctl", ["kickstart", "gui/\(getuid())/\(Identity.menu)"]).status == 0
+    }
+
     /// One authenticated request, with a bounded wait even in a hook process with no run loop.
     private static func privilegedPmset(_ command: PowerCommand) -> String? {
         let deadline = DispatchTime.now() + 10

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 enum Commands {
     static let usage = """
@@ -22,7 +22,23 @@ enum Commands {
             return Reconcile.run(locked: true)
         } ?? nil
         report(status)
+        if status != nil && mode != .off && !ensureMenu() {
+            FileHandle.standardError.write(Data("awake: open Awake.app to keep the desktop active\n".utf8))
+            return 1
+        }
         return 0
+    }
+
+    /// The periodic check can recover a manually opened menu after a crash. Respect Quit and logout.
+    @discardableResult
+    static func ensureMenu() -> Bool {
+        guard Bundle.main.bundleURL.standardizedFileURL == SetupPaths.requiredApp.standardizedFileURL,
+              Store.quitBoot() != System.bootSession(), Store.release() == nil,
+              (Store.mode()?.mode ?? .off) != .off || FileManager.default.fileExists(atPath: Store.dir.appending(path: "brightness").path)
+        else { return true }
+        if NSRunningApplication.runningApplications(withBundleIdentifier: Identity.app)
+            .contains(where: { !$0.isTerminated && $0.processIdentifier != getpid() }) { return true }
+        return System.startMenu()
     }
 
     /// `awake for <duration>`
@@ -114,7 +130,7 @@ enum Commands {
             ("Mode", Format.mode(d.mode)),
             ("Lid sleep", "\(Format.lidSleep(s.flag)): \(Format.lidEffect(s.flag))"),
             ("Lid", s.lidClosed ? "Closed" : "Open"),
-            ("Display hold", Format.displayHold(held: DisplaySleep.held(), requested: d.keepDisplayOn, pause: d.displayPause)),
+            ("Display hold", Format.displayHold(held: DisplaySleep.held(), requested: d.interactive || d.keepDisplayOn, pause: d.displayPause)),
         ]
         let holds = d.holds.map { Format.hold($0, now: s.inputs.now) }
         if d.menuQuit { rows.append(("Menu", "Quit, reopen Awake to resume your preferences")) }
@@ -133,7 +149,7 @@ enum Commands {
         if let error = s.status?.error { rows.append(("Error", Format.capitalized(error))) }
         if let b = s.inputs.battery { rows.append(("Battery", Format.battery(b))) }
         rows.append(("Thermal state", Format.thermal(s.inputs.thermal)))
-        rows.append(("Low Power", Format.lowPower(setByAwake: s.savedEnergy != nil)))
+        if let saved = s.savedEnergy { rows.append(("Energy mode", "Restoring " + Format.energyMode(saved))) }
         for (key, value) in rows {
             print(key.padding(toLength: 17, withPad: " ", startingAt: 0) + value)
         }

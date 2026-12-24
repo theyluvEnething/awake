@@ -19,8 +19,8 @@ enum Format {
     static func explain(_ mode: Mode) -> String {
         switch mode {
         case .off: "allow lid sleep unless a timer or command is running"
-        case .auto: "stay awake while Claude, Codex, T3 Code or Invariance Work runs a task"
-        case .on: "stay awake even with the lid closed, until you change modes"
+        case .auto: "keep the desktop active with the lid open or closed while agents work"
+        case .on: "keep the desktop active with the lid open or closed until you change modes"
         }
     }
 
@@ -128,12 +128,6 @@ enum Format {
 
     static func thermalState(_ t: Thermal) -> String { "thermal state \(thermal(t).lowercased())" }
 
-    /// The Low Power row: whether awake has switched the battery energy mode to Low Power, which it
-    /// does while the Mac runs on battery with the lid closed.
-    static func lowPower(setByAwake: Bool) -> String {
-        setByAwake ? "On while the lid is closed" : "With the lid closed on battery"
-    }
-
     /// The battery energy modes of `pmset -b powermode`.
     static func energyMode(_ mode: Int) -> String {
         switch mode {
@@ -159,9 +153,8 @@ enum Format {
 
     /// When the guards pause, under the power rows in Settings.
     static let guards = "When not charging, lid protection pauses at \(Policy.lowBattery)% and resumes above \(Policy.batteryResume)%. "
-        + "The display pauses at \(Policy.displayLow)% and resumes above \(Policy.displayResume)%. Charging clears both battery limits. "
-        + "Both pause at \(Int(Policy.hot)) °C until below \(Int(Policy.coolResume)) °C, or while thermal pressure is high or critical. "
-        + "With the lid closed on battery, Awake temporarily uses Low Power Mode."
+        + "Keep display on with the lid open pauses at \(Policy.displayLow)% and resumes above \(Policy.displayResume)%. Charging clears both battery limits. "
+        + "Both pause at \(Int(Policy.hot)) °C until below \(Int(Policy.coolResume)) °C, or while thermal pressure is high or critical."
 
     // MARK: Setup
 

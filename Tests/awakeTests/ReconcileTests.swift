@@ -27,10 +27,17 @@ import Testing
                 return problem
             }
             static func sleepNow() { sleeps += 1 }
-            static func batteryEnergyMode() -> Int? { nil }
-            static func setBatteryEnergyMode(_ value: Int) -> String? { nil }
+            static var energy = 2, energyChanges = 0
+            static func batteryEnergyMode() -> Int? { energy }
+            static func setBatteryEnergyMode(_ value: Int) -> String? {
+                energyChanges += 1
+                energy = value
+                return nil
+            }
             static func bootSession() -> String { "boot" }
-            static func battery() -> Battery? { nil }
+            static func battery() -> Battery? {
+                Battery(level: 80, charging: false, external: false, temperature: 30)
+            }
             static func thermal() -> Thermal { .nominal }
         }
         enum Proc {
@@ -75,9 +82,9 @@ import Testing
             static func removeEvent(_ name: String) {}
             static func removeLease(_ name: String) {}
             static func clearRelease() {}
-            static func savedEnergy() -> Int? { nil }
-            static func saveEnergy(_ value: Int) {}
-            static func forgetEnergy() {}
+            static var originalEnergy: Int?
+            static func savedEnergy() -> Int? { originalEnergy }
+            static func forgetEnergy() { originalEnergy = nil }
             static func log(_ text: String) { logs.append(text) }
             static func withLock<T>(_ action: () -> T) -> T? { action() }
         }
@@ -92,14 +99,28 @@ import Testing
             Store.selected = ModeState(mode: .off)
             Store.saved = Status(awake: true, flag: true, loggedAt: Date().timeIntervalSince1970)
             Store.logs = []
+            Store.originalEnergy = nil; System.energy = 2; System.energyChanges = 0
         }
+
+        reset()
+        Store.selected = ModeState(mode: .on)
+        Reconcile.run()
+        check("closed Always keeps the desktop active", Snapshot.take().decision.displayAwake)
+        check("opening event wins over a stale registry value", !Snapshot.take(root: (true, false)).lidClosed)
+        check("closed Always leaves High Power alone", System.energy == 2 && System.energyChanges == 0 && Store.originalEnergy == nil)
+        System.energy = 1; Store.originalEnergy = 2
+        Reconcile.run()
+        check("an old Awake override is restored even while closed", System.energy == 2 && Store.originalEnergy == nil)
+        System.energy = 0; Store.originalEnergy = 2
+        Reconcile.run()
+        check("a later manual energy choice wins", System.energy == 0 && Store.originalEnergy == nil)
 
         reset()
         System.closed = false
         Store.displayOn = true
         check("display requested with lid open", Snapshot.take().decision.displayAwake)
         System.closed = true
-        check("closed lid suppresses display before reconcile", !Snapshot.take().decision.displayAwake)
+        check("the display switch alone releases on close", !Snapshot.take().decision.displayAwake)
         Reconcile.run()
         check("closed lid remembers display preference", Store.displayOn)
         System.closed = false

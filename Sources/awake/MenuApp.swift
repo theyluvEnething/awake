@@ -16,6 +16,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private var item: NSStatusItem!
     private let model = AwakeModel(snapshot: Snapshot.take())
     private let display = DisplaySleep()
+    private let desktop = ClosedLidDesktop(hardware: MacDisplays(), recoveryFile: Store.dir.appending(path: "brightness"))
     private let updates = UpdateController()
     private var window: NSWindow?
     private var activityWindow: NSWindow?
@@ -42,6 +43,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private var refreshPending = false
     private var disagreeSince: Double?
     private var lidPort: IONotificationPortRef?
+    private var lid = LidState()
     private var lidNotifier: io_object_t = 0
     private var powerSource: CFRunLoopSource?
 
@@ -110,6 +112,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if paths.atRequiredLocation { desktop.update(interactive: false, lidClosed: false) }
         display.end()
     }
 
@@ -168,7 +171,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         let display = menuItem("Keep display on", "display", #selector(toggleKeepDisplayOn))
         display.state = decision.keepDisplayOn ? .on : .off
-        display.subtitle = decision.displayPause.map(Format.paused)
+        display.subtitle = decision.interactive ? "Also when the Mac is idle with the lid open" : decision.displayPause.map(Format.paused)
         items += [.separator(), display]
 
         if let end = decision.quickTimer?.until {
@@ -452,6 +455,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         uninstalling = true
         Store.setKeepDisplayOn(false)
+        desktop.update(interactive: false, lidClosed: false)
         display.update(false)
         window?.close()
         activityWindow?.close()
@@ -471,10 +475,10 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             Store.clearFailures()
             return Reconcile.run(locked: true, sleepAfterRelease: false)
         } ?? nil
-        if status == nil || status?.flag == true || status?.error != nil || Store.savedEnergy() != nil {
+        if status == nil || status?.flag == true || status?.error != nil || Store.savedEnergy() != nil || desktop.error != nil {
             let alert = NSAlert()
             alert.messageText = "Power settings could not be restored"
-            alert.informativeText = [status?.error, Format.uninstallRecovery(savedEnergy: savedEnergy)]
+            alert.informativeText = [status?.error, desktop.error, Format.uninstallRecovery(savedEnergy: savedEnergy)]
                 .compactMap { $0 }.joined(separator: "\n\n")
             alert.alertStyle = .warning
             alert.addButton(withTitle: "Cancel Uninstall")
@@ -559,8 +563,10 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 
     /// Updates the display hold, icon and tooltip, and the windows' model while one can be seen.
     @discardableResult
-    private func refresh() -> Snapshot {
-        let s = Snapshot.take()
+    private func refresh(lidClosed: Bool? = nil) -> Snapshot {
+        let root = System.rootDomain()
+        let closed = lid.resolve(registry: root.lidClosed, event: lidClosed, now: ProcessInfo.processInfo.systemUptime)
+        let s = Snapshot.take(root: (root.sleepDisabled, closed))
         if model.visible { model.snapshot = s }
         updateDisplay(s)
         scheduleDeadline(s.decision.quickTimer?.until)
@@ -592,18 +598,32 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private func updateDisplay(_ s: Snapshot) {
         let was = display.active
         display.update(paths.atRequiredLocation && !uninstalling && s.decision.displayAwake)
+        if paths.atRequiredLocation && !uninstalling && !display.ended {
+            let recheck = desktop.update(interactive: s.decision.interactive && s.flag, lidClosed: s.lidClosed)
+            if recheck { recheckDesktop() }
+        }
+        let error = display.error ?? desktop.error
         // Every assignment redraws the windows, so only on a change.
         if model.displayAwake != display.active { model.displayAwake = display.active }
-        if model.displayError != display.error { model.displayError = display.error }
+        if model.displayError != error {
+            model.displayError = error
+            if let error { log("display: " + error) }
+        }
         if display.active != was { logDisplay(s) }
+    }
+
+    private func recheckDesktop() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.refresh()
+        }
     }
 
     /// One log line when the display hold starts or ends, so a drained battery can be traced to it.
     private func logDisplay(_ s: Snapshot) {
         let d = s.decision
-        let reason = s.lidClosed ? "lid closed" : !d.keepDisplayOn ? "Keep display on turned off"
-            : d.released ? "logging out" : d.displayPause.map(Format.pause) ?? "Awake released it"
-        log((display.active ? "display sleep off  Keep display on" : "display sleep on   " + reason)
+        let reason = d.released ? "logging out" : d.displayPause.map(Format.pause) ?? "display request ended"
+        let source = d.interactive ? Format.mode(d.mode) : "Keep display on"
+        log((display.active ? "display sleep off  " + source : "display sleep on   " + reason)
             + (s.inputs.battery.map { "  (" + Format.battery($0) + ")" } ?? ""))
     }
 
@@ -614,6 +634,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 
     /// Quit and logout end the hold without a refresh; log it before the process goes.
     private func endDisplay(_ reason: String) {
+        if paths.atRequiredLocation { desktop.update(interactive: false, lidClosed: false) }
         if display.active, !uninstalling { _ = Store.withLock(timeout: 0.5) { Store.log("display sleep on   " + reason) } }
         display.end()
     }
@@ -628,7 +649,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     /// The helper is unavailable, or the flag has differed from awake's decision for a few seconds.
     private func warning(_ s: Snapshot) -> String? {
         if let error = s.status?.error { return Format.capitalized(error) }
-        if let error = display.error { return Format.capitalized(error) }
+        if let error = display.error ?? desktop.error { return Format.capitalized(error) }
         guard let status = s.status, status.awake != s.flag else {
             disagreeSince = nil
             return nil
@@ -713,7 +734,19 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     private func watchSystem() {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileInBackground() }
+            MainActor.assumeIsolated {
+                self?.scheduleRefresh()
+                self?.reconcileInBackground()
+            }
+        }
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleRefresh() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleRefresh() }
         }
         workspace.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.loggingOut() }
@@ -728,7 +761,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
 
         let context = Unmanaged.passUnretained(self).toOpaque()
-        // The lid: restore the energy mode as soon as it opens, lower it as soon as it closes.
+        // The event can arrive before the registry and WindowServer reflect the new lid state.
         if let port = IONotificationPortCreate(kIOMainPortDefault) {
             IONotificationPortSetDispatchQueue(port, .main)
             let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("IOPMrootDomain"))
@@ -736,14 +769,9 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
                 guard message == clamshellStateChange, let context else { return }
                 let app = Unmanaged<MenuApp>.fromOpaque(context).takeUnretainedValue()
                 MainActor.assumeIsolated {
-                    // Drop the assertion immediately, even if the registry still reports an open lid.
-                    if UInt(bitPattern: argument) & UInt(kClamshellStateBit) != 0 {
-                        let held = app.display.active
-                        app.display.update(false)
-                        if held && !app.display.active { app.log("display sleep on   lid closed") }
-                    } else {
-                        app.refresh()
-                    }
+                    let closed = UInt(bitPattern: argument) & UInt(kClamshellStateBit) != 0
+                    app.refresh(lidClosed: closed)
+                    app.recheckDesktop()
                     app.reconcileInBackground()
                 }
             }, context, &lidNotifier)
@@ -761,8 +789,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
     }
 
-    /// Logout, restart or shutdown: indefinite lid and display holds end, lid sleep comes back on
-    /// and so does the energy mode.
+    /// Logout, restart or shutdown ends the lid and display holds.
     private func loggingOut() {
         endDisplay("logging out")
         guard !uninstalling && paths.atRequiredLocation else { return }

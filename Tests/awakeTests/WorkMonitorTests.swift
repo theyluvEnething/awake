@@ -45,6 +45,7 @@ struct WorkMonitorTests {
                             battery: nil, thermal: .nominal, guards: Guards(), releaseUntil: nil, lidClosed: true)
         let decision = Policy.decide(inputs)
         #expect(decision.holds.map(\.name) == ["work-current"])
+        #expect(decision.displayAwake)
         #expect(decision.expired.isEmpty)
         try #require(sqlite3_exec(db, "UPDATE turns SET finished_at='2026-01-01T01:00:01Z'", nil, nil, nil) == SQLITE_OK)
         let done = WorkMonitor.read(base: base, process: process)
